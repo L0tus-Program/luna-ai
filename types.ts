@@ -26,6 +26,7 @@ export interface Message {
   timestamp: number;
   image?: string; // Base64 image string
   groundingMetadata?: GroundingMetadata;
+  hidden?: boolean; // If true, not rendered in UI but sent to LLM context
 }
 
 export interface AudioVisualizerState {
@@ -36,3 +37,11 @@ export interface AudioVisualizerState {
 export type Language = 'en' | 'pt';
 
 export type InputMode = 'voice-activity' | 'push-to-talk';
+
+export interface Task {
+  id: string;
+  text: string;
+  completed: boolean;
+}
+
+export type TimerMode = 'focus' | 'shortBreak' | 'longBreak';

@@ -23,7 +23,22 @@ export default function App() {
     setSystemInstruction,
     setInputMode,
     setNoiseThreshold,
-    setIsPushingToTalk
+    setIsPushingToTalk,
+    triggerResponse,
+    tasks,
+    manualAddTask,
+    manualToggleTask,
+    manualDeleteTask,
+    // Timer Logic
+    timerMode,
+    timeLeft,
+    isTimerActive,
+    deepFocusMode,
+    setDeepFocusMode,
+    handleStartTimer,
+    handleStopTimer,
+    handleResetTimer,
+    handleSwitchMode
   } = useLuna();
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -76,6 +91,21 @@ export default function App() {
           setIsPushingToTalk={setIsPushingToTalk}
           onStopAudio={stopAudio}
           isAiSpeaking={isAiSpeaking}
+          // Focus Panel Props
+          timerMode={timerMode}
+          timeLeft={timeLeft}
+          isTimerActive={isTimerActive}
+          onTimerStart={handleStartTimer}
+          onTimerStop={handleStopTimer}
+          onTimerReset={handleResetTimer}
+          onTimerSwitchMode={handleSwitchMode}
+          deepFocusMode={deepFocusMode}
+          setDeepFocusMode={setDeepFocusMode}
+          // Task Props
+          tasks={tasks}
+          onAddTask={manualAddTask}
+          onToggleTask={manualToggleTask}
+          onDeleteTask={manualDeleteTask}
         />
       </aside>
 

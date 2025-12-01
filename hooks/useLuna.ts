@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { GoogleGenAI, Modality, LiveServerMessage } from '@google/genai';
-import { ConnectionState, Message, Language, InputMode } from '../types';
+import { GoogleGenAI, Modality, LiveServerMessage, Type, FunctionDeclaration, Tool } from '@google/genai';
+import { ConnectionState, Message, Language, InputMode, Task, TimerMode } from '../types';
 import { createPcmBlob, decode, decodeAudioData } from '../utils/audio';
 
 const DEFAULT_PERSONALITY_PT = `Você é a Luna, uma companheira virtual energética, fofa e meio atrapalhada que acompanha o Felipe enquanto ele trabalha como programador.
@@ -34,6 +34,56 @@ const LIVE_MODEL = 'gemini-2.5-flash-native-audio-preview-09-2025';
 const CHAT_MODEL = 'gemini-2.5-flash';
 const TTS_MODEL = 'gemini-2.5-flash-preview-tts';
 
+// --- TOOL DEFINITIONS ---
+const taskTools: Tool[] = [{
+  functionDeclarations: [
+    {
+      name: "addTask",
+      description: "Add a new task to the user's to-do list.",
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          text: { type: Type.STRING, description: "The description of the task." }
+        },
+        required: ["text"]
+      }
+    },
+    {
+      name: "markTaskComplete",
+      description: "Mark a task as completed by finding it via a keyword.",
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          keyword: { type: Type.STRING, description: "A word or phrase to identify the task." }
+        },
+        required: ["keyword"]
+      }
+    },
+    {
+      name: "deleteTask",
+      description: "Delete a task from the list by finding it via a keyword.",
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          keyword: { type: Type.STRING, description: "A word or phrase to identify the task." }
+        },
+        required: ["keyword"]
+      }
+    },
+    {
+      name: "getTasks",
+      description: "Get the current list of tasks to read to the user.",
+      parameters: { type: Type.OBJECT, properties: {} }
+    }
+  ]
+}];
+
+const TIMER_MODES: Record<TimerMode, number> = {
+  focus: 25 * 60,
+  shortBreak: 5 * 60,
+  longBreak: 15 * 60
+};
+
 export const useLuna = () => {
   const [connectionState, setConnectionState] = useState<ConnectionState>(ConnectionState.DISCONNECTED);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -44,13 +94,27 @@ export const useLuna = () => {
   const [language, setLanguage] = useState<Language>('pt');
   const [systemInstruction, setSystemInstruction] = useState(DEFAULT_PERSONALITY_PT);
   const [inputMode, setInputMode] = useState<InputMode>('voice-activity');
-  const [noiseThreshold, setNoiseThreshold] = useState(2); // 0-100 arbitrary scale
+  const [noiseThreshold, setNoiseThreshold] = useState(2); 
+
+  // Task State
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const tasksRef = useRef<Task[]>([]); 
+
+  useEffect(() => {
+    tasksRef.current = tasks;
+  }, [tasks]);
+
+  // Timer State
+  const [timerMode, setTimerMode] = useState<TimerMode>('focus');
+  const [timeLeft, setTimeLeft] = useState(TIMER_MODES.focus);
+  const [isTimerActive, setIsTimerActive] = useState(false);
+  const [deepFocusMode, setDeepFocusMode] = useState(false); // If true, Luna is silent during focus
 
   // PTT state tracking
   const isPushingToTalkRef = useRef(false);
   const setIsPushingToTalk = (val: boolean) => { isPushingToTalkRef.current = val; };
 
-  // Refs for Audio management
+  // Audio Refs
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const nextStartTimeRef = useRef<number>(0);
@@ -59,17 +123,12 @@ export const useLuna = () => {
   const outputNodeRef = useRef<GainNode | null>(null);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   
-  // Ref for audio processing logic to access latest state without closure stale issues
   const audioConfigRef = useRef({ inputMode, noiseThreshold });
-  
-  // Message Ref to ensure we always have latest history for text chat context
   const messagesRef = useRef<Message[]>([]);
-
-  // Transcription IDs to append text to the correct bubbles
+  
   const currentAiMessageIdRef = useRef<string | null>(null);
   const currentUserMessageIdRef = useRef<string | null>(null);
   
-  // Update refs when state changes
   useEffect(() => {
     audioConfigRef.current = { inputMode, noiseThreshold };
   }, [inputMode, noiseThreshold]);
@@ -78,12 +137,10 @@ export const useLuna = () => {
     messagesRef.current = messages;
   }, [messages]);
 
-  // API Refs
   const sessionPromiseRef = useRef<Promise<any> | null>(null);
   const sessionRef = useRef<any | null>(null);
   const aiRef = useRef<GoogleGenAI | null>(null);
 
-  // Helper to get effective instruction
   const getEffectiveInstruction = () => {
     const langInstruction = language === 'pt' 
         ? "\n\nIMPORTANTE: Responda SEMPRE em Português do Brasil."
@@ -91,11 +148,9 @@ export const useLuna = () => {
     return systemInstruction + langInstruction;
   };
 
-  // Switch defaults when language changes manually, but only if using defaults
   const toggleLanguage = () => {
     setLanguage(prev => {
       const newLang = prev === 'en' ? 'pt' : 'en';
-      // Optional: Auto-switch personality text if it matches the default of the previous language
       if (prev === 'en' && systemInstruction === DEFAULT_PERSONALITY_EN) {
         setSystemInstruction(DEFAULT_PERSONALITY_PT);
       } else if (prev === 'pt' && systemInstruction === DEFAULT_PERSONALITY_PT) {
@@ -105,7 +160,7 @@ export const useLuna = () => {
     });
   };
 
-  // Initialize Audio Context
+  // --- AUDIO LOGIC ---
   const ensureAudioContext = useCallback(() => {
     if (!audioContextRef.current) {
       const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
@@ -121,7 +176,6 @@ export const useLuna = () => {
       analyser.connect(audioContextRef.current.destination);
       outputNodeRef.current = outputNode;
 
-      // Start visualization loop
       updateVolume();
     }
     if (audioContextRef.current.state === 'suspended') {
@@ -133,13 +187,9 @@ export const useLuna = () => {
     if (analyserRef.current) {
       const dataArray = new Uint8Array(analyserRef.current.frequencyBinCount);
       analyserRef.current.getByteFrequencyData(dataArray);
-      
       let sum = 0;
-      for (let i = 0; i < dataArray.length; i++) {
-          sum += dataArray[i];
-      }
+      for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
       const avg = sum / dataArray.length;
-      
       setVolume(avg);
       setIsAiSpeaking(avg > 10); 
     }
@@ -148,31 +198,17 @@ export const useLuna = () => {
 
   const playAudioBuffer = async (base64Audio: string, sampleRate = 24000) => {
     if (!audioContextRef.current || !outputNodeRef.current) return;
-    
     try {
-      const audioBuffer = await decodeAudioData(
-        decode(base64Audio),
-        audioContextRef.current,
-        sampleRate,
-        1
-      );
-
+      const audioBuffer = await decodeAudioData(decode(base64Audio), audioContextRef.current, sampleRate, 1);
       const source = audioContextRef.current.createBufferSource();
       source.buffer = audioBuffer;
       source.connect(outputNodeRef.current);
-
       const currentTime = audioContextRef.current.currentTime;
-      if (nextStartTimeRef.current < currentTime) {
-        nextStartTimeRef.current = currentTime;
-      }
-      
+      if (nextStartTimeRef.current < currentTime) nextStartTimeRef.current = currentTime;
       source.start(nextStartTimeRef.current);
       nextStartTimeRef.current += audioBuffer.duration;
-      
       activeSourcesRef.current.add(source);
-      source.onended = () => {
-        activeSourcesRef.current.delete(source);
-      };
+      source.onended = () => activeSourcesRef.current.delete(source);
     } catch (e) {
       console.error("Error playing audio chunk", e);
     }
@@ -184,32 +220,171 @@ export const useLuna = () => {
     });
     activeSourcesRef.current.clear();
     nextStartTimeRef.current = 0;
-    // Visually stop speaking immediately
     setIsAiSpeaking(false);
   }, []);
 
-  // Helper to append streamed text to messages
+  // --- TRIGGER RESPONSE (Common Logic) ---
+  const triggerResponse = async (prompt: string) => {
+    // 1. Try to send to Live Session
+    if (connectionState === ConnectionState.CONNECTED && sessionRef.current) {
+        if (typeof sessionRef.current.send === 'function') {
+            sessionRef.current.send(prompt);
+            return;
+        } else {
+             console.warn("Live Session 'send' method not found. Fallback to HTTP.");
+        }
+    }
+
+    // 2. Fallback to HTTP Generation (Text/TTS)
+    const hiddenMsg: Message = { id: Date.now().toString(), role: 'user', text: prompt, timestamp: Date.now(), hidden: true };
+    setMessages(prev => [...prev, hiddenMsg]);
+    
+    if (!process.env.API_KEY) return;
+    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+    // Use last 10 messages for context + the hidden prompt
+    const history = [...messagesRef.current.slice(-10), hiddenMsg].map(msg => ({ role: msg.role === 'user' ? 'user' : 'model', parts: [{ text: msg.text }] }));
+    try {
+        const chatResponse = await ai.models.generateContent({
+            model: CHAT_MODEL,
+            contents: history,
+            config: { systemInstruction: getEffectiveInstruction() }
+        });
+        const responseText = chatResponse.text || "";
+        const aiMsg: Message = { id: (Date.now() + 1).toString(), role: 'assistant', text: responseText, timestamp: Date.now() };
+        setMessages(prev => [...prev, aiMsg]);
+        const ttsResult = await ai.models.generateContent({
+            model: TTS_MODEL,
+            contents: { parts: [{ text: responseText }] },
+            config: {
+            responseModalities: [Modality.AUDIO],
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } } },
+            }
+        });
+        const audioParts = ttsResult.candidates?.[0]?.content?.parts;
+        if (audioParts && audioParts[0]?.inlineData?.data) {
+            stopAudio(); 
+            await playAudioBuffer(audioParts[0].inlineData.data, 24000);
+        }
+    } catch (e) { console.error("Trigger Error", e); }
+  };
+
+  // --- TIMER LOGIC ---
+  useEffect(() => {
+    let interval: ReturnType<typeof setInterval>;
+    if (isTimerActive && timeLeft > 0) {
+      interval = setInterval(() => {
+        setTimeLeft(prev => prev - 1);
+      }, 1000);
+    } else if (isTimerActive && timeLeft === 0) {
+      setIsTimerActive(false);
+      // Timer Finished Logic
+      const prompt = language === 'pt'
+        ? `[SISTEMA: O timer de ${timerMode} ACABOU. Avise o usuário com animação para ele descansar ou voltar ao trabalho.]`
+        : `[SYSTEM: The ${timerMode} timer FINISHED. Excitedly tell the user to take a break or get back to work.]`;
+      triggerResponse(prompt);
+    }
+    return () => clearInterval(interval);
+  }, [isTimerActive, timeLeft, timerMode, language]);
+
+  const handleStartTimer = (mode: TimerMode) => {
+    if (!isTimerActive) {
+      setIsTimerActive(true);
+      // Only speak if deep focus is OFF
+      if (!deepFocusMode) {
+         const prompt = language === 'pt' 
+          ? `[SISTEMA: O usuário iniciou um timer de ${mode}. Dê uma frase curta de incentivo para ele focar.]`
+          : `[SYSTEM: User started a ${mode} timer. Give a short encouraging sentence.]`;
+         triggerResponse(prompt);
+      }
+    }
+  };
+
+  const handleStopTimer = () => {
+    setIsTimerActive(false);
+  };
+
+  const handleSwitchMode = (mode: TimerMode) => {
+    setTimerMode(mode);
+    setIsTimerActive(false);
+    setTimeLeft(TIMER_MODES[mode]);
+  };
+
+  const handleResetTimer = () => {
+    setIsTimerActive(false);
+    setTimeLeft(TIMER_MODES[timerMode]);
+  };
+
+  // --- TOOL EXECUTION LOGIC ---
+  const executeTool = (name: string, args: any): any => {
+    console.log(`Executing tool: ${name}`, args);
+    const currentTasks = tasksRef.current;
+
+    switch (name) {
+      case 'addTask':
+        const newTask: Task = {
+          id: Date.now().toString(),
+          text: args.text,
+          completed: false
+        };
+        setTasks(prev => [...prev, newTask]);
+        return { result: "Task added successfully." };
+      
+      case 'markTaskComplete':
+        const taskToComplete = currentTasks.find(t => 
+          t.text.toLowerCase().includes(args.keyword.toLowerCase())
+        );
+        if (taskToComplete) {
+          setTasks(prev => prev.map(t => t.id === taskToComplete.id ? { ...t, completed: true } : t));
+          return { result: `Task "${taskToComplete.text}" marked as complete.` };
+        }
+        return { result: "Task not found." };
+
+      case 'deleteTask':
+        const taskToDelete = currentTasks.find(t => 
+          t.text.toLowerCase().includes(args.keyword.toLowerCase())
+        );
+        if (taskToDelete) {
+          setTasks(prev => prev.filter(t => t.id !== taskToDelete.id));
+          return { result: `Task "${taskToDelete.text}" deleted.` };
+        }
+        return { result: "Task not found." };
+
+      case 'getTasks':
+        const list = currentTasks.map(t => `${t.text} (${t.completed ? 'Done' : 'Pending'})`).join(', ');
+        return { result: list || "No tasks currently." };
+
+      default:
+        return { result: "Unknown tool." };
+    }
+  };
+
+  // --- MANUAL TASK HANDLERS (for UI) ---
+  const manualAddTask = (text: string) => {
+    const newTask: Task = { id: Date.now().toString(), text, completed: false };
+    setTasks(prev => [...prev, newTask]);
+  };
+  const manualToggleTask = (id: string) => {
+    setTasks(prev => prev.map(t => t.id === id ? { ...t, completed: !t.completed } : t));
+  };
+  const manualDeleteTask = (id: string) => {
+    setTasks(prev => prev.filter(t => t.id !== id));
+  };
+
+
+  // --- CHAT LOGIC ---
   const updateStreamedMessage = (role: 'user' | 'assistant', text: string, isNewTurn: boolean) => {
     setMessages(prev => {
       const lastMsg = prev[prev.length - 1];
       const targetIdRef = role === 'user' ? currentUserMessageIdRef : currentAiMessageIdRef;
-      
       let shouldCreateNew = !targetIdRef.current || isNewTurn;
-      
-      if (!shouldCreateNew && lastMsg && lastMsg.id !== targetIdRef.current) {
-         shouldCreateNew = true;
-      }
+      if (!shouldCreateNew && lastMsg && lastMsg.id !== targetIdRef.current) shouldCreateNew = true;
 
       if (shouldCreateNew) {
         const newId = Date.now().toString() + Math.random().toString().slice(2);
         targetIdRef.current = newId;
         return [...prev, { id: newId, role, text, timestamp: Date.now() }];
       } else {
-        return prev.map(msg => 
-          msg.id === targetIdRef.current 
-            ? { ...msg, text: msg.text + text }
-            : msg
-        );
+        return prev.map(msg => msg.id === targetIdRef.current ? { ...msg, text: msg.text + text } : msg);
       }
     });
   };
@@ -218,10 +393,7 @@ export const useLuna = () => {
     try {
       ensureAudioContext();
       setConnectionState(ConnectionState.CONNECTING);
-      
-      if (!process.env.API_KEY) {
-        throw new Error("API Key not found");
-      }
+      if (!process.env.API_KEY) throw new Error("API Key not found");
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
       aiRef.current = ai;
 
@@ -234,7 +406,6 @@ export const useLuna = () => {
       
       inputSourceRef.current = source;
       processorRef.current = processor;
-
       source.connect(processor);
       processor.connect(inputCtx.destination);
 
@@ -242,14 +413,12 @@ export const useLuna = () => {
         model: LIVE_MODEL,
         config: {
           responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } },
-          },
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } } },
           systemInstruction: getEffectiveInstruction(),
           thinkingConfig: { thinkingBudget: 0 },
-          // Enable transcription
           inputAudioTranscription: {},
           outputAudioTranscription: {},
+          tools: taskTools, // Inject tools here
         },
         callbacks: {
           onopen: () => {
@@ -257,29 +426,32 @@ export const useLuna = () => {
             setConnectionState(ConnectionState.CONNECTED);
           },
           onmessage: async (msg: LiveServerMessage) => {
-             const { serverContent } = msg;
+             const { serverContent, toolCall } = msg;
+
+             // Handle Tool Calls
+             if (toolCall) {
+               console.log("Live Tool Call:", toolCall);
+               const functionResponses = [];
+               for (const fc of toolCall.functionCalls) {
+                 const response = executeTool(fc.name, fc.args);
+                 functionResponses.push({
+                   id: fc.id,
+                   name: fc.name,
+                   response: response
+                 });
+               }
+               sessionPromise.then(sess => {
+                 sess.sendToolResponse({ functionResponses });
+               });
+             }
 
              // Handle Audio Output
              const base64Audio = serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
-             if (base64Audio) {
-                await playAudioBuffer(base64Audio, 24000);
-             }
+             if (base64Audio) await playAudioBuffer(base64Audio, 24000);
 
-             // Handle User Transcription (Input)
-             if (serverContent?.inputTranscription) {
-               const text = serverContent.inputTranscription.text;
-               if (text) {
-                 updateStreamedMessage('user', text, false);
-               }
-             }
-
-             // Handle AI Transcription (Output)
-             if (serverContent?.outputTranscription) {
-               const text = serverContent.outputTranscription.text;
-               if (text) {
-                 updateStreamedMessage('assistant', text, false);
-               }
-             }
+             // Transcriptions
+             if (serverContent?.inputTranscription?.text) updateStreamedMessage('user', serverContent.inputTranscription.text, false);
+             if (serverContent?.outputTranscription?.text) updateStreamedMessage('assistant', serverContent.outputTranscription.text, false);
              
              if (serverContent?.interrupted) {
                stopAudio();
@@ -287,7 +459,6 @@ export const useLuna = () => {
              }
           },
           onclose: () => {
-            console.log("Live Session Closed");
             setConnectionState(ConnectionState.DISCONNECTED);
             sessionRef.current = null;
           },
@@ -300,37 +471,21 @@ export const useLuna = () => {
       });
       
       sessionPromiseRef.current = sessionPromise;
-      sessionPromise.then(sess => {
-          sessionRef.current = sess;
-      });
+      sessionPromise.then(sess => sessionRef.current = sess);
 
       processor.onaudioprocess = (e) => {
         const inputData = e.inputBuffer.getChannelData(0);
-        
         let maxVal = 0;
-        for (let i = 0; i < inputData.length; i++) {
-          const v = Math.abs(inputData[i]);
-          if (v > maxVal) maxVal = v;
-        }
+        for (let i = 0; i < inputData.length; i++) if (Math.abs(inputData[i]) > maxVal) maxVal = Math.abs(inputData[i]);
         const currentVol = maxVal * 100; 
 
         const { inputMode, noiseThreshold } = audioConfigRef.current;
         const isPTT = inputMode === 'push-to-talk';
+        const shouldSend = isPTT ? isPushingToTalkRef.current : currentVol > noiseThreshold;
         
-        let shouldSend = false;
-        
-        if (isPTT) {
-          shouldSend = isPushingToTalkRef.current;
-        } else {
-          shouldSend = currentVol > noiseThreshold;
-        }
-
         const dataToSend = shouldSend ? inputData : new Float32Array(inputData.length).fill(0);
-
         const pcmBlob = createPcmBlob(dataToSend);
-        sessionPromise.then(session => {
-          session.sendRealtimeInput({ media: pcmBlob });
-        });
+        sessionPromise.then(session => session.sendRealtimeInput({ media: pcmBlob }));
       };
 
     } catch (e) {
@@ -349,13 +504,9 @@ export const useLuna = () => {
       inputSourceRef.current.disconnect();
       inputSourceRef.current = null;
     }
-    
     if (sessionPromiseRef.current) {
-        sessionPromiseRef.current.then((session: any) => {
-           if(session.close) session.close();
-        });
+        sessionPromiseRef.current.then((session: any) => { if(session.close) session.close(); });
     }
-    
     setConnectionState(ConnectionState.DISCONNECTED);
     sessionRef.current = null;
     sessionPromiseRef.current = null;
@@ -365,34 +516,80 @@ export const useLuna = () => {
 
   const sendTextMessage = async (text: string, imageBase64?: string) => {
     ensureAudioContext();
-    
-    const userMsg: Message = { 
-        id: Date.now().toString(), 
-        role: 'user', 
-        text, 
-        timestamp: Date.now(),
-        image: imageBase64 
-    };
+    const userMsg: Message = { id: Date.now().toString(), role: 'user', text, timestamp: Date.now(), image: imageBase64 };
     setMessages(prev => [...prev, userMsg]);
 
     try {
-      // 1. If Live Session is active
+      // 1. Try Live Session
       if (connectionState === ConnectionState.CONNECTED && sessionRef.current) {
+        // Send Image
         if (imageBase64) {
            const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
-           sessionRef.current.sendRealtimeInput({
-               media: { mimeType: 'image/jpeg', data: cleanBase64 }
-           });
+           sessionRef.current.sendRealtimeInput({ media: { mimeType: 'image/jpeg', data: cleanBase64 } });
         }
+        // Send Text
         if (text.trim()) {
-            sessionRef.current.send(text);
+             if (typeof sessionRef.current.send === 'function') {
+                 sessionRef.current.send(text);
+                 return;
+             } else {
+                 console.warn("Live Session 'send' not found. Fallback to HTTP.");
+             }
+        } else {
+             // Only image sent
+             return;
         }
-        return;
       }
 
-      // 2. If Text Mode (Disconnected)
+      // 2. Fallback / Standard Mode (HTTP)
       if (!process.env.API_KEY) return;
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+
+      // Recursive function to handle tool calls in Chat mode
+      const generateResponse = async (history: any[], currentParts: any[]) => {
+        const contents = [...history, { role: 'user', parts: currentParts }];
+        
+        const result = await ai.models.generateContent({
+            model: CHAT_MODEL,
+            contents: contents,
+            config: {
+                systemInstruction: getEffectiveInstruction(),
+                tools: [{ googleSearch: {} }, ...taskTools], // Combine search and tasks
+            }
+        });
+
+        // 1. Handle Function Calls
+        const calls = result.candidates?.[0]?.content?.parts?.filter(p => p.functionCall);
+        if (calls && calls.length > 0) {
+            const functionResponses = calls.map(part => {
+                const call = part.functionCall!;
+                const response = executeTool(call.name, call.args);
+                return {
+                    functionResponse: {
+                        name: call.name,
+                        response: response
+                    }
+                };
+            });
+            
+            // Add tool usage to history and call model again
+            const newHistory = [
+                ...contents,
+                result.candidates![0].content, // The model's request to call function
+                { role: 'user', parts: functionResponses } // The result of the function
+            ];
+            
+            // Recurse: Ask model to generate final text based on tool result
+            const finalResult = await ai.models.generateContent({
+                model: CHAT_MODEL,
+                contents: newHistory,
+                config: { systemInstruction: getEffectiveInstruction() }
+            });
+            return finalResult;
+        }
+
+        return result;
+      };
 
       const history = messagesRef.current.map(msg => ({
         role: msg.role === 'user' ? 'user' : 'model',
@@ -402,27 +599,11 @@ export const useLuna = () => {
       const currentParts: any[] = [];
       if (imageBase64) {
           const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
-          currentParts.push({
-              inlineData: { mimeType: 'image/jpeg', data: cleanBase64 }
-          });
+          currentParts.push({ inlineData: { mimeType: 'image/jpeg', data: cleanBase64 } });
       }
-      if (text.trim()) {
-          currentParts.push({ text: text });
-      }
+      if (text.trim()) currentParts.push({ text: text });
 
-      const contents = [
-        ...history,
-        { role: 'user', parts: currentParts }
-      ];
-
-      const chatResponse = await ai.models.generateContent({
-        model: CHAT_MODEL,
-        contents: contents,
-        config: {
-            systemInstruction: getEffectiveInstruction(),
-            tools: [{ googleSearch: {} }],
-        }
-      });
+      const chatResponse = await generateResponse(history, currentParts);
       
       const responseText = chatResponse.text || "";
       const metadata = chatResponse.candidates?.[0]?.groundingMetadata;
@@ -436,18 +617,15 @@ export const useLuna = () => {
       };
       setMessages(prev => [...prev, aiMsg]);
 
-      // Generate Audio for the text response
+      // Generate Audio
       const ttsResult = await ai.models.generateContent({
         model: TTS_MODEL,
         contents: { parts: [{ text: responseText }] },
         config: {
           responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } },
-          },
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } } },
         }
       });
-
       const audioParts = ttsResult.candidates?.[0]?.content?.parts;
       if (audioParts && audioParts[0]?.inlineData?.data) {
          stopAudio(); 
@@ -460,22 +638,13 @@ export const useLuna = () => {
   };
 
   return {
-    connectionState,
-    messages,
-    volume,
-    isAiSpeaking,
-    language,
-    systemInstruction,
-    inputMode,
-    noiseThreshold,
-    connectLive,
-    disconnectLive,
-    sendTextMessage,
-    stopAudio,
-    toggleLanguage,
-    setSystemInstruction,
-    setInputMode,
-    setNoiseThreshold,
-    setIsPushingToTalk
+    connectionState, messages, volume, isAiSpeaking, language, systemInstruction, inputMode, noiseThreshold,
+    tasks, // EXPORT TASKS
+    manualAddTask, manualToggleTask, manualDeleteTask, // EXPORT HANDLERS
+    connectLive, disconnectLive, sendTextMessage, stopAudio, toggleLanguage,
+    setSystemInstruction, setInputMode, setNoiseThreshold, setIsPushingToTalk, triggerResponse,
+    // EXPORT TIMER
+    timerMode, timeLeft, isTimerActive, deepFocusMode, setDeepFocusMode,
+    handleStartTimer, handleStopTimer, handleSwitchMode, handleResetTimer
   };
 };

@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Mic, MicOff, Send, MessageSquare, Settings, Languages, Hand, Square, Image as ImageIcon, X, UploadCloud } from 'lucide-react';
-import { ConnectionState, Message, Language, InputMode } from '../types';
+import { Mic, MicOff, Send, MessageSquare, Settings, Languages, Hand, Square, Image as ImageIcon, X, UploadCloud, Timer, MessagesSquare } from 'lucide-react';
+import { ConnectionState, Message, Language, InputMode, Task, TimerMode } from '../types';
 import { clsx } from 'clsx';
 import { ChatMessage } from './ChatMessage';
+import { FocusPanel } from './FocusPanel';
 
 interface ControlPanelProps {
   connectionState: ConnectionState;
@@ -17,6 +18,21 @@ interface ControlPanelProps {
   setIsPushingToTalk: (val: boolean) => void;
   onStopAudio: () => void;
   isAiSpeaking: boolean;
+  // Focus Panel Props
+  timerMode: TimerMode;
+  timeLeft: number;
+  isTimerActive: boolean;
+  onTimerStart: (mode: TimerMode) => void;
+  onTimerStop: () => void;
+  onTimerReset: () => void;
+  onTimerSwitchMode: (mode: TimerMode) => void;
+  deepFocusMode: boolean;
+  setDeepFocusMode: (val: boolean) => void;
+  // Tasks Props
+  tasks: Task[];
+  onAddTask: (text: string) => void;
+  onToggleTask: (id: string) => void;
+  onDeleteTask: (id: string) => void;
 }
 
 export const ControlPanel: React.FC<ControlPanelProps> = ({ 
@@ -31,8 +47,22 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   inputMode,
   setIsPushingToTalk,
   onStopAudio,
-  isAiSpeaking
+  isAiSpeaking,
+  timerMode,
+  timeLeft,
+  isTimerActive,
+  onTimerStart,
+  onTimerStop,
+  onTimerReset,
+  onTimerSwitchMode,
+  deepFocusMode,
+  setDeepFocusMode,
+  tasks,
+  onAddTask,
+  onToggleTask,
+  onDeleteTask
 }) => {
+  const [activeTab, setActiveTab] = useState<'chat' | 'focus'>('chat');
   const [inputText, setInputText] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -42,8 +72,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
   // Auto-scroll chat
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, selectedImage]);
+    if (activeTab === 'chat') {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, selectedImage, activeTab]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,7 +112,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         const file = items[i].getAsFile();
         if (file) {
           handleImageFile(file);
-          e.preventDefault(); // Prevent pasting the binary string text if any
+          e.preventDefault(); 
         }
       }
     }
@@ -120,14 +152,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
   // Translations
   const t = language === 'pt' ? {
-    chatTitle: "Conversar com Luna",
+    chatTitle: "Luna",
     startCall: "Iniciar Chamada",
-    stopCall: "Parar Chamada",
-    holdSpeak: "Segure p/ Falar",
-    listening: "Ouvindo...",
+    stopCall: "Parar",
+    holdSpeak: "Segure",
+    listening: "Ouvindo",
     modeLabel: "Modo:",
-    autoMode: "Detecção Auto",
-    pttMode: "Push-to-Talk",
+    autoMode: "Auto",
+    pttMode: "PTT",
     you: "Você",
     luna: "Luna",
     placeholder: "Digite ou cole uma imagem...",
@@ -136,16 +168,18 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     disconnect: "Desconectar",
     stopAudio: "Silenciar",
     imageTip: "Imagem anexada",
-    dropHere: "Solte a imagem aqui!"
+    dropHere: "Solte a imagem aqui!",
+    tabChat: "Chat",
+    tabFocus: "Foco"
   } : {
-    chatTitle: "Chat with Luna",
-    startCall: "Start Voice Call",
-    stopCall: "Stop Live Voice",
-    holdSpeak: "Hold to Speak",
-    listening: "Listening...",
+    chatTitle: "Luna",
+    startCall: "Start Call",
+    stopCall: "Stop",
+    holdSpeak: "Hold",
+    listening: "Listening",
     modeLabel: "Mode:",
-    autoMode: "Auto Detection",
-    pttMode: "Push-to-Talk",
+    autoMode: "Auto",
+    pttMode: "PTT",
     you: "You",
     luna: "Luna",
     placeholder: "Type or paste an image...",
@@ -154,7 +188,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     disconnect: "Disconnect",
     stopAudio: "Silence",
     imageTip: "Image attached",
-    dropHere: "Drop image here!"
+    dropHere: "Drop image here!",
+    tabChat: "Chat",
+    tabFocus: "Focus"
   };
 
   // Handler for PTT
@@ -205,7 +241,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         {/* Top Row: Title + Settings */}
         <div className="flex items-center justify-between">
             <h2 className="font-display font-bold text-lg text-pink-400 flex items-center gap-2">
-            <MessageSquare size={18} /> {t.chatTitle}
+               <MessageSquare size={18} /> {t.chatTitle}
             </h2>
             
             <div className="flex items-center gap-1">
@@ -227,9 +263,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
         </div>
 
-        {/* Connection / PTT Toggle / Stop Audio */}
+        {/* Connection Controls */}
         <div className="flex gap-2">
-            {/* Main Action Button */}
             <button
             onMouseDown={handleMouseDown}
             onMouseUp={handleMouseUp}
@@ -237,7 +272,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             onClick={handleMainButtonClick}
             disabled={isConnecting}
             className={clsx(
-                "flex-1 flex items-center justify-center gap-2 px-3 py-3 rounded-xl text-sm font-semibold transition-all shadow-lg select-none",
+                "flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold transition-all shadow-lg select-none",
                 !isConnected && "bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 border border-emerald-500/50",
                 isConnected && inputMode === 'voice-activity' && "bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/50",
                 isConnected && inputMode === 'push-to-talk' && isHolding && "bg-pink-500 text-white border border-pink-400 scale-[0.98]",
@@ -254,11 +289,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             )}
             </button>
 
-            {/* Stop Audio Button */}
             <button 
                 onClick={onStopAudio}
                 className={clsx(
-                    "px-3 rounded-xl border transition-all flex items-center justify-center",
+                    "px-3 rounded-lg border transition-all flex items-center justify-center",
                     isAiSpeaking 
                         ? "bg-amber-500/20 text-amber-400 border-amber-500/50 hover:bg-amber-500/30" 
                         : "bg-slate-800 text-slate-500 border-slate-700 opacity-50 cursor-not-allowed"
@@ -268,103 +302,138 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             >
                 <Square size={16} fill="currentColor" />
             </button>
-
-            {isConnected && inputMode === 'push-to-talk' && (
-                <button 
-                    onClick={onDisconnect}
-                    className="px-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20"
-                    title={t.disconnect}
-                >
-                    <MicOff size={16} />
-                </button>
-            )}
         </div>
-        
-        <div className="text-[10px] text-center text-slate-500">
-             {t.modeLabel} <span className="text-slate-400 font-semibold">{inputMode === 'voice-activity' ? t.autoMode : t.pttMode}</span>
-        </div>
-      </div>
 
-      {/* Messages Area */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {messages.length === 0 && (
-            <div className="h-full flex flex-col items-center justify-center text-slate-500 text-sm text-center p-4">
-                <p>{t.introTitle}</p>
-                <p className="mt-2 text-xs opacity-70">
-                   {t.introSubtitle}
-                </p>
-            </div>
-        )}
-        {messages.map((msg) => (
-          <ChatMessage 
-            key={msg.id} 
-            message={msg} 
-            translations={{ you: t.you, luna: t.luna }}
-          />
-        ))}
-        <div ref={chatEndRef} />
-      </div>
-
-      {/* Image Preview Area */}
-      {selectedImage && (
-        <div className="px-4 pb-2 bg-slate-900/50 border-t border-slate-700/50 flex items-center gap-3 animate-fade-in">
-           <div className="relative group">
-              <img src={selectedImage} alt="Preview" className="h-16 w-16 object-cover rounded-lg border border-slate-600" />
-              <button 
-                onClick={clearImage}
-                className="absolute -top-1 -right-1 bg-red-500 text-white rounded-full p-0.5 shadow-md hover:bg-red-600 transition-colors"
-              >
-                <X size={12} />
-              </button>
-           </div>
-           <span className="text-xs text-slate-400 italic">{t.imageTip}</span>
-        </div>
-      )}
-
-      {/* Input Area */}
-      <form onSubmit={handleSubmit} className="p-4 border-t border-slate-700/50 bg-slate-900/50">
-        <div className="flex gap-2 items-center">
-          <input 
-            type="file" 
-            accept="image/*" 
-            ref={fileInputRef} 
-            className="hidden" 
-            onChange={handleFileSelect}
-          />
-          
-          <button
-             type="button"
-             onClick={triggerFileInput}
-             className={clsx(
-                 "p-3 rounded-xl transition-colors",
-                 selectedImage 
-                   ? "bg-purple-500/20 text-purple-400 hover:bg-purple-500/30 border border-purple-500/30" 
-                   : "bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white border border-slate-700"
-             )}
-             title="Send Image"
-          >
-             <ImageIcon size={18} />
-          </button>
-
-          <div className="relative flex-1">
-            <input
-              type="text"
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              onPaste={handlePaste}
-              placeholder={t.placeholder}
-              className="w-full bg-slate-800 text-white placeholder-slate-500 rounded-xl py-3 pl-4 pr-12 focus:outline-none focus:ring-2 focus:ring-pink-500/50 transition-all border border-slate-700 hover:border-slate-600"
-            />
+        {/* Tab Switcher */}
+        <div className="flex p-1 bg-slate-800 rounded-lg">
             <button
-              type="submit"
-              disabled={!inputText.trim() && !selectedImage}
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-2 bg-pink-500 text-white rounded-lg hover:bg-pink-600 disabled:opacity-50 disabled:hover:bg-pink-500 transition-colors"
+                onClick={() => setActiveTab('chat')}
+                className={clsx(
+                    "flex-1 py-1.5 text-xs font-medium rounded-md flex items-center justify-center gap-2 transition-all",
+                    activeTab === 'chat' 
+                        ? "bg-slate-700 text-white shadow" 
+                        : "text-slate-400 hover:text-slate-200"
+                )}
             >
-              <Send size={16} />
+                <MessagesSquare size={14} /> {t.tabChat}
             </button>
-          </div>
+            <button
+                onClick={() => setActiveTab('focus')}
+                className={clsx(
+                    "flex-1 py-1.5 text-xs font-medium rounded-md flex items-center justify-center gap-2 transition-all",
+                    activeTab === 'focus' 
+                        ? "bg-pink-600/80 text-white shadow" 
+                        : "text-slate-400 hover:text-slate-200"
+                )}
+            >
+                <Timer size={14} /> {t.tabFocus}
+            </button>
         </div>
-      </form>
+      </div>
+
+      {/* Content Area */}
+      {activeTab === 'chat' ? (
+        <>
+          {/* Messages Area */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {messages.filter(m => !m.hidden).length === 0 && (
+                <div className="h-full flex flex-col items-center justify-center text-slate-500 text-sm text-center p-4">
+                    <p>{t.introTitle}</p>
+                    <p className="mt-2 text-xs opacity-70">
+                       {t.introSubtitle}
+                    </p>
+                </div>
+            )}
+            {messages.filter(m => !m.hidden).map((msg) => (
+              <ChatMessage 
+                key={msg.id} 
+                message={msg} 
+                translations={{ you: t.you, luna: t.luna }}
+              />
+            ))}
+            <div ref={chatEndRef} />
+          </div>
+
+          {/* Image Preview Area */}
+          {selectedImage && (
+            <div className="px-4 pb-2 bg-slate-900/50 border-t border-slate-700/50 flex items-center gap-3 animate-fade-in">
+               <div className="relative group">
+                  <img src={selectedImage} alt="Preview" className="h-16 w-16 object-cover rounded-lg border border-slate-600" />
+                  <button 
+                    onClick={clearImage}
+                    className="absolute -top-1 -right-1 bg-red-500 text-white rounded-full p-0.5 shadow-md hover:bg-red-600 transition-colors"
+                  >
+                    <X size={12} />
+                  </button>
+               </div>
+               <span className="text-xs text-slate-400 italic">{t.imageTip}</span>
+            </div>
+          )}
+
+          {/* Input Area */}
+          <form onSubmit={handleSubmit} className="p-4 border-t border-slate-700/50 bg-slate-900/50">
+            <div className="flex gap-2 items-center">
+              <input 
+                type="file" 
+                accept="image/*" 
+                ref={fileInputRef} 
+                className="hidden" 
+                onChange={handleFileSelect}
+              />
+              
+              <button
+                 type="button"
+                 onClick={triggerFileInput}
+                 className={clsx(
+                     "p-3 rounded-xl transition-colors",
+                     selectedImage 
+                       ? "bg-purple-500/20 text-purple-400 hover:bg-purple-500/30 border border-purple-500/30" 
+                       : "bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white border border-slate-700"
+                 )}
+                 title="Send Image"
+              >
+                 <ImageIcon size={18} />
+              </button>
+
+              <div className="relative flex-1">
+                <input
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  onPaste={handlePaste}
+                  placeholder={t.placeholder}
+                  className="w-full bg-slate-800 text-white placeholder-slate-500 rounded-xl py-3 pl-4 pr-12 focus:outline-none focus:ring-2 focus:ring-pink-500/50 transition-all border border-slate-700 hover:border-slate-600"
+                />
+                <button
+                  type="submit"
+                  disabled={!inputText.trim() && !selectedImage}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-2 bg-pink-500 text-white rounded-lg hover:bg-pink-600 disabled:opacity-50 disabled:hover:bg-pink-500 transition-colors"
+                >
+                  <Send size={16} />
+                </button>
+              </div>
+            </div>
+          </form>
+        </>
+      ) : (
+        /* Focus Panel View - Now Controlled */
+        <FocusPanel 
+          language={language}
+          timerMode={timerMode}
+          timeLeft={timeLeft}
+          isTimerActive={isTimerActive}
+          onStart={onTimerStart}
+          onStop={onTimerStop}
+          onReset={onTimerReset}
+          onSwitchMode={onTimerSwitchMode}
+          deepFocusMode={deepFocusMode}
+          setDeepFocusMode={setDeepFocusMode}
+          tasks={tasks}
+          onAddTask={onAddTask}
+          onToggleTask={onToggleTask}
+          onDeleteTask={onDeleteTask}
+        />
+      )}
     </div>
   );
 };
