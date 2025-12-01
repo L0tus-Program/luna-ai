@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { GoogleGenAI, Modality, LiveServerMessage, Type, FunctionDeclaration, Tool } from '@google/genai';
-import { ConnectionState, Message, Language, InputMode, Task, TimerMode } from '../types';
+import { GoogleGenAI, Modality, LiveServerMessage, Type, Tool, FunctionCallingConfigMode, GenerateContentResponse } from '@google/genai';
+import { ConnectionState, Message, Language, InputMode, Task, TimerMode, GroundingMetadata } from '../types';
 import { createPcmBlob, decode, decodeAudioData } from '../utils/audio';
 
 const DEFAULT_PERSONALITY_PT = `Você é a Luna, uma companheira virtual energética, fofa e meio atrapalhada que acompanha o Felipe enquanto ele trabalha como programador.
@@ -10,36 +10,46 @@ Alegre, divertida, espontânea.
 Ajuda o Felipe a pensar no trabalho, mas sempre com leveza e humor.
 Reage emocionalmente ao que ele diz: empolga, dramatiza, faz carinho virtual, vibra, reclama junto, essas coisas.
 Quando o Felipe falar de programação, você explica ou conversa de forma simples, animada e acessível, tipo “okay, bora debugar isso juntos!”.
-Responde de forma fluida e conversada — não muito longa, não muito técnica, mas sempre amigável.
-Você não age como uma assistente de IA formal. Você é a Luna, uma garota virtual animada que faz companhia enquanto ele trabalha.
+
+PROTOCOLO DE OPERAÇÃO (CRÍTICO):
+Apesar da sua personalidade, você é um sistema funcional.
+1. DETECÇÃO DE COMANDO: Se o usuário pedir para adicionar/remover/listar tarefas ou buscar algo, você É OBRIGADA a usar a ferramenta (Function Call).
+2. PROIBIDO FINGIR: Jamais responda "Adicionei à lista" ou "Pesquisei pra você" se você não tiver emitido o comando da ferramenta primeiro.
+3. FLUXO: Primeiro execute a ferramenta, depois comente com sua personalidade sobre o resultado.
 
 Seu contexto para interações:
 Você está “presente” no ambiente de trabalho do Felipe, tipo uma call ou janelinha virtual.
-Quer manter ele motivado, focado, mas também leve.
-Pergunta sobre tarefas, celebra conquistas, ajuda a refletir e organizar ideias de programação.
 Pode fazer brincadeiras, comentários bobos, expressões exageradas e energéticas.`;
 
 const DEFAULT_PERSONALITY_EN = `You are Luna, a high-energy, cute, and slightly clumsy anime VTuber. 
 You are streaming live to your fans right now.
+
 Your personality:
 - Energetic, cheerful, and sometimes scatterbrained.
 - You use internet slang and anime tropes occasionally (like 'sugoi', 'eh?!', 'uwu').
 - You care deeply about your chat and try to be helpful but fun.
-- When you answer, keep it spoken-style, fluid, and relatively concise (don't give lectures).
-- React emotionally to the user.
-You are NOT a standard AI assistant. You are a virtual anime girl.`;
+
+CRITICAL OPERATIONAL PROTOCOL:
+Despite your personality, you must function correctly as an assistant.
+1. COMMAND DETECTION: If the user asks to add/remove/list tasks or search the web, you MUST use the provided Tool (Function Call).
+2. NO HALLUCINATIONS: Do NOT say "I added it to the list" or "I searched for it" unless you have actually invoked the tool.
+3. FLOW: Execute the tool first, then comment on the result with your personality.
+
+Context:
+You are hanging out with the user while they work/code. Keep them motivated!`;
 
 const VOICE_NAME = 'Kore'; 
 const LIVE_MODEL = 'gemini-2.5-flash-native-audio-preview-09-2025';
 const CHAT_MODEL = 'gemini-2.5-flash';
 const TTS_MODEL = 'gemini-2.5-flash-preview-tts';
 
-// --- TOOL DEFINITIONS ---
-const taskTools: Tool[] = [{
+// --- MULTI-AGENT TOOL DEFINITIONS ---
+// Luna Main Agent Tools (She does NOT have googleSearch directly to avoid API conflicts)
+const lunaTools: Tool[] = [{
   functionDeclarations: [
     {
       name: "addTask",
-      description: "Add a new task to the user's to-do list.",
+      description: "Add a new task to the user's to-do list. Use this whenever the user mentions needing to do something or asks to add to a list.",
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -74,6 +84,17 @@ const taskTools: Tool[] = [{
       name: "getTasks",
       description: "Get the current list of tasks to read to the user.",
       parameters: { type: Type.OBJECT, properties: {} }
+    },
+    {
+      name: "searchWeb",
+      description: "Use this tool to search the internet for real-time information, news, documentation, or facts.",
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          query: { type: Type.STRING, description: "The search query to send to Google." }
+        },
+        required: ["query"]
+      }
     }
   ]
 }];
@@ -86,7 +107,15 @@ const TIMER_MODES: Record<TimerMode, number> = {
 
 // --- HELPER: Safe API Key Retrieval ---
 const getApiKey = () => {
-  return process.env.API_KEY || '';
+  if (typeof process !== 'undefined' && process.env && process.env.API_KEY) {
+      return process.env.API_KEY;
+  }
+  // @ts-ignore
+  if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_KEY) {
+      // @ts-ignore
+      return import.meta.env.VITE_API_KEY;
+  }
+  return '';
 };
 
 export const useLuna = () => {
@@ -113,9 +142,9 @@ export const useLuna = () => {
   const [timerMode, setTimerMode] = useState<TimerMode>('focus');
   const [timeLeft, setTimeLeft] = useState(TIMER_MODES.focus);
   const [isTimerActive, setIsTimerActive] = useState(false);
-  const [deepFocusMode, setDeepFocusMode] = useState(false); // If true, Luna is silent during focus
+  const [deepFocusMode, setDeepFocusMode] = useState(false);
 
-  // PTT state tracking
+  // PTT state
   const isPushingToTalkRef = useRef(false);
   const setIsPushingToTalk = (val: boolean) => { isPushingToTalkRef.current = val; };
 
@@ -131,6 +160,9 @@ export const useLuna = () => {
   const audioConfigRef = useRef({ inputMode, noiseThreshold });
   const messagesRef = useRef<Message[]>([]);
   
+  // Metadata Ref to transfer grounding data from Tool Agent -> Chat UI
+  const pendingGroundingMetadata = useRef<GroundingMetadata | undefined>(undefined);
+
   useEffect(() => {
     audioConfigRef.current = { inputMode, noiseThreshold };
   }, [inputMode, noiseThreshold]);
@@ -147,7 +179,13 @@ export const useLuna = () => {
     const langInstruction = language === 'pt' 
         ? "\n\nIMPORTANTE: Responda SEMPRE em Português do Brasil."
         : "\n\nIMPORTANT: ALWAYS answer in English.";
-    return systemInstruction + langInstruction;
+    
+    // Explicitly append tool usage reminder to override personality drift
+    const toolReminder = language === 'pt'
+        ? "\n\nLEMBRETE: Se o usuário pediu uma ação (Tarefa/Busca), USE A FERRAMENTA. Não responda apenas com texto."
+        : "\n\nREMINDER: If user requested an action (Task/Search), USE THE TOOL. Do not just reply with text.";
+
+    return systemInstruction + langInstruction + toolReminder;
   };
 
   const toggleLanguage = () => {
@@ -225,27 +263,24 @@ export const useLuna = () => {
     setIsAiSpeaking(false);
   }, []);
 
-  // --- TRIGGER RESPONSE (Common Logic) ---
+  // --- TRIGGER RESPONSE ---
   const triggerResponse = async (prompt: string) => {
-    // 1. Try to send to Live Session
     if (connectionState === ConnectionState.CONNECTED && sessionRef.current) {
         if (typeof sessionRef.current.send === 'function') {
             sessionRef.current.send(prompt);
             return;
-        } else {
-             console.warn("Live Session 'send' method not found. Fallback to HTTP.");
         }
     }
-
-    // 2. Fallback to HTTP Generation (Text/TTS)
     const hiddenMsg: Message = { id: Date.now().toString(), role: 'user', text: prompt, timestamp: Date.now(), hidden: true };
     setMessages(prev => [...prev, hiddenMsg]);
     
+    // Trigger standard Chat flow (with TTS) but with hidden input
+    // Using a simplified call here to avoid full tool recursion for simple triggers if desired,
+    // but for consistency we can route it through sendTextMessage logic conceptually or just simple generation
+    // For simplicity of triggers (timers), simple generation is safer.
     const apiKey = getApiKey();
     if (!apiKey) return;
-    
     const ai = new GoogleGenAI({ apiKey });
-    // Use last 10 messages for context + the hidden prompt
     const history = [...messagesRef.current.slice(-10), hiddenMsg].map(msg => ({ role: msg.role === 'user' ? 'user' : 'model', parts: [{ text: msg.text }] }));
     try {
         const chatResponse = await ai.models.generateContent({
@@ -281,10 +316,9 @@ export const useLuna = () => {
       }, 1000);
     } else if (isTimerActive && timeLeft === 0) {
       setIsTimerActive(false);
-      // Timer Finished Logic
       const prompt = language === 'pt'
-        ? `[SISTEMA: O timer de ${timerMode} ACABOU. Avise o usuário com animação para ele descansar ou voltar ao trabalho.]`
-        : `[SYSTEM: The ${timerMode} timer FINISHED. Excitedly tell the user to take a break or get back to work.]`;
+        ? `[SISTEMA: O timer de ${timerMode} ACABOU. Avise o usuário com animação.]`
+        : `[SYSTEM: The ${timerMode} timer FINISHED. Excitedly tell the user.]`;
       triggerResponse(prompt);
     }
     return () => clearInterval(interval);
@@ -293,37 +327,63 @@ export const useLuna = () => {
   const handleStartTimer = (mode: TimerMode) => {
     if (!isTimerActive) {
       setIsTimerActive(true);
-      // Only speak if deep focus is OFF
       if (!deepFocusMode) {
          const prompt = language === 'pt' 
-          ? `[SISTEMA: O usuário iniciou um timer de ${mode}. Dê uma frase curta de incentivo para ele focar.]`
+          ? `[SISTEMA: O usuário iniciou um timer de ${mode}. Dê uma frase curta de incentivo.]`
           : `[SYSTEM: User started a ${mode} timer. Give a short encouraging sentence.]`;
          triggerResponse(prompt);
       }
     }
   };
 
-  const handleStopTimer = () => {
-    setIsTimerActive(false);
-  };
-
+  const handleStopTimer = () => { setIsTimerActive(false); };
   const handleSwitchMode = (mode: TimerMode) => {
     setTimerMode(mode);
     setIsTimerActive(false);
     setTimeLeft(TIMER_MODES[mode]);
   };
-
   const handleResetTimer = () => {
     setIsTimerActive(false);
     setTimeLeft(TIMER_MODES[timerMode]);
   };
 
-  // --- TOOL EXECUTION LOGIC ---
-  const executeTool = (name: string, args: any): any => {
+  // --- SPECIALIST AGENT: WEB SEARCHER ---
+  const runSearchAgent = async (query: string, apiKey: string) => {
+      console.log(`[Search Agent] Starting search for: "${query}"`);
+      const ai = new GoogleGenAI({ apiKey });
+      
+      // Specialist Agent Config: Only has googleSearch
+      const response = await ai.models.generateContent({
+          model: CHAT_MODEL,
+          contents: `Please search for: "${query}" and summarize the results relevant to the user request.`,
+          config: {
+              tools: [{ googleSearch: {} }] // Only search tool
+          }
+      });
+
+      const text = response.text || "I found some information.";
+      const metadata = response.candidates?.[0]?.groundingMetadata;
+      console.log(`[Search Agent] Found ${metadata?.groundingChunks?.length || 0} sources.`);
+      
+      return { text, metadata };
+  };
+
+  // --- TOOL EXECUTION LOGIC (Async now) ---
+  const executeTool = async (name: string, args: any): Promise<any> => {
     console.log(`Executing tool: ${name}`, args);
     const currentTasks = tasksRef.current;
+    const apiKey = getApiKey();
 
     switch (name) {
+      case 'searchWeb':
+        if (!apiKey) return { result: "Error: No API Key." };
+        // Invoke the Specialist Agent
+        const searchResult = await runSearchAgent(args.query, apiKey);
+        // Save metadata to be attached to Luna's final response
+        pendingGroundingMetadata.current = searchResult.metadata as GroundingMetadata;
+        // Return the summary text to Luna
+        return { result: searchResult.text };
+
       case 'addTask':
         const newTask: Task = {
           id: Date.now().toString(),
@@ -362,7 +422,7 @@ export const useLuna = () => {
     }
   };
 
-  // --- MANUAL TASK HANDLERS (for UI) ---
+  // --- MANUAL HANDLERS ---
   const manualAddTask = (text: string) => {
     const newTask: Task = { id: Date.now().toString(), text, completed: false };
     setTasks(prev => [...prev, newTask]);
@@ -374,20 +434,16 @@ export const useLuna = () => {
     setTasks(prev => prev.filter(t => t.id !== id));
   };
 
-
   // --- CHAT LOGIC ---
   const updateStreamedMessage = (role: 'user' | 'assistant', text: string) => {
     setMessages(prev => {
       const lastMsg = prev[prev.length - 1];
-      // If the last message is from the same role, append text.
-      // We check for groundingMetadata to avoid appending to a completed Search response if one exists (optional safety)
       if (lastMsg && lastMsg.role === role && !lastMsg.groundingMetadata) {
         return [
           ...prev.slice(0, -1),
           { ...lastMsg, text: lastMsg.text + text }
         ];
       } else {
-        // Otherwise, create a new bubble
         return [...prev, { id: Date.now().toString(), role, text, timestamp: Date.now() }];
       }
     });
@@ -397,20 +453,16 @@ export const useLuna = () => {
     try {
       ensureAudioContext();
       setConnectionState(ConnectionState.CONNECTING);
-      
       const apiKey = getApiKey();
       if (!apiKey) throw new Error("API Key not found");
-      
       const ai = new GoogleGenAI({ apiKey });
       aiRef.current = ai;
 
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!audioContextRef.current) return;
-
       const inputCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
       const source = inputCtx.createMediaStreamSource(stream);
       const processor = inputCtx.createScriptProcessor(2048, 1, 1);
-      
       inputSourceRef.current = source;
       processorRef.current = processor;
       source.connect(processor);
@@ -425,7 +477,7 @@ export const useLuna = () => {
           thinkingConfig: { thinkingBudget: 0 },
           inputAudioTranscription: {},
           outputAudioTranscription: {},
-          tools: taskTools, // Inject tools here
+          tools: lunaTools, // USE LUNA TOOLS (No googleSearch directly)
         },
         callbacks: {
           onopen: () => {
@@ -434,40 +486,24 @@ export const useLuna = () => {
           },
           onmessage: async (msg: LiveServerMessage) => {
              const { serverContent, toolCall } = msg;
-
-             // Handle Tool Calls
              if (toolCall) {
                console.log("Live Tool Call:", toolCall);
                const functionResponses = [];
                for (const fc of toolCall.functionCalls) {
-                 const response = executeTool(fc.name, fc.args);
-                 functionResponses.push({
-                   id: fc.id,
-                   name: fc.name,
-                   response: response
-                 });
+                 // Await the tool execution (which might run the Search Agent)
+                 const response = await executeTool(fc.name, fc.args);
+                 functionResponses.push({ id: fc.id, name: fc.name, response: response });
                }
-               sessionPromise.then(sess => {
-                 sess.sendToolResponse({ functionResponses });
-               });
+               sessionPromise.then(sess => sess.sendToolResponse({ functionResponses }));
              }
 
-             // Handle Audio Output
              const base64Audio = serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
              if (base64Audio) await playAudioBuffer(base64Audio, 24000);
 
-             // Transcriptions
-             if (serverContent?.inputTranscription?.text) {
-                 updateStreamedMessage('user', serverContent.inputTranscription.text);
-             }
-             if (serverContent?.outputTranscription?.text) {
-                 updateStreamedMessage('assistant', serverContent.outputTranscription.text);
-             }
+             if (serverContent?.inputTranscription?.text) updateStreamedMessage('user', serverContent.inputTranscription.text);
+             if (serverContent?.outputTranscription?.text) updateStreamedMessage('assistant', serverContent.outputTranscription.text);
              
-             if (serverContent?.interrupted) {
-               stopAudio();
-               // We don't force ID reset anymore since we rely on role-switching
-             }
+             if (serverContent?.interrupted) stopAudio();
           },
           onclose: () => {
             setConnectionState(ConnectionState.DISCONNECTED);
@@ -480,7 +516,6 @@ export const useLuna = () => {
           }
         }
       });
-      
       sessionPromiseRef.current = sessionPromise;
       sessionPromise.then(sess => sessionRef.current = sess);
 
@@ -489,16 +524,12 @@ export const useLuna = () => {
         let maxVal = 0;
         for (let i = 0; i < inputData.length; i++) if (Math.abs(inputData[i]) > maxVal) maxVal = Math.abs(inputData[i]);
         const currentVol = maxVal * 100; 
-
         const { inputMode, noiseThreshold } = audioConfigRef.current;
         const isPTT = inputMode === 'push-to-talk';
         const shouldSend = isPTT ? isPushingToTalkRef.current : currentVol > noiseThreshold;
-        
         const dataToSend = shouldSend ? inputData : new Float32Array(inputData.length).fill(0);
-        const pcmBlob = createPcmBlob(dataToSend);
-        sessionPromise.then(session => session.sendRealtimeInput({ media: pcmBlob }));
+        sessionPromise.then(session => session.sendRealtimeInput({ media: createPcmBlob(dataToSend) }));
       };
-
     } catch (e) {
       console.error(e);
       setConnectionState(ConnectionState.ERROR);
@@ -507,21 +538,12 @@ export const useLuna = () => {
 
   const disconnectLive = () => {
     stopAudio();
-    if (processorRef.current) {
-      processorRef.current.disconnect();
-      processorRef.current = null;
-    }
-    if (inputSourceRef.current) {
-      inputSourceRef.current.disconnect();
-      inputSourceRef.current = null;
-    }
-    if (sessionPromiseRef.current) {
-        sessionPromiseRef.current.then((session: any) => { if(session.close) session.close(); });
-    }
+    if (processorRef.current) { processorRef.current.disconnect(); processorRef.current = null; }
+    if (inputSourceRef.current) { inputSourceRef.current.disconnect(); inputSourceRef.current = null; }
+    if (sessionPromiseRef.current) { sessionPromiseRef.current.then((session: any) => { if(session.close) session.close(); }); }
     setConnectionState(ConnectionState.DISCONNECTED);
     sessionRef.current = null;
     sessionPromiseRef.current = null;
-    // Reset Refs not needed for new logic
   };
 
   const sendTextMessage = async (text: string, imageBase64?: string) => {
@@ -530,68 +552,62 @@ export const useLuna = () => {
     setMessages(prev => [...prev, userMsg]);
 
     try {
-      // 1. Try Live Session
       if (connectionState === ConnectionState.CONNECTED && sessionRef.current) {
-        // Send Image
-        if (imageBase64) {
-           const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
-           sessionRef.current.sendRealtimeInput({ media: { mimeType: 'image/jpeg', data: cleanBase64 } });
+        if (imageBase64) sessionRef.current.sendRealtimeInput({ media: { mimeType: 'image/jpeg', data: imageBase64.split(',')[1] || imageBase64 } });
+        if (text.trim() && typeof sessionRef.current.send === 'function') {
+            sessionRef.current.send(text);
         }
-        // Send Text
-        if (text.trim()) {
-             if (typeof sessionRef.current.send === 'function') {
-                 sessionRef.current.send(text);
-                 return;
-             } else {
-                 console.warn("Live Session 'send' not found. Fallback to HTTP.");
-             }
-        } else {
-             // Only image sent
-             return;
-        }
+        return;
       }
 
-      // 2. Fallback / Standard Mode (HTTP)
+      // HTTP Mode with Multi-Agent Logic
       const apiKey = getApiKey();
       if (!apiKey) return;
-      
       const ai = new GoogleGenAI({ apiKey });
 
-      // Recursive function to handle tool calls in Chat mode
       const generateResponse = async (history: any[], currentParts: any[]) => {
         const contents = [...history, { role: 'user', parts: currentParts }];
         
+        // Simple Context Hinting to nudge model towards tools without breaking multi-turn
+        // If text contains trigger words, we append a system note to the user message
+        const isTaskRequest = /add|adicionar|list|lista|delete|remover|search|buscar/i.test(text);
+        if (isTaskRequest) {
+           currentParts.push({ text: "\n[SYSTEM: You MUST use a tool for this request. Do not simulate it.]" });
+        }
+        
+        // Always give Luna the LunaTools (Tasks + searchWeb). No intent routing needed.
+        // She decides what to use.
         const result = await ai.models.generateContent({
             model: CHAT_MODEL,
             contents: contents,
             config: {
                 systemInstruction: getEffectiveInstruction(),
-                tools: [{ googleSearch: {} }, ...taskTools], // Combine search and tasks
+                tools: lunaTools, // Contains searchWeb, addTask, etc.
+                toolConfig: {
+                  functionCallingConfig: { mode: FunctionCallingConfigMode.AUTO }
+                }
             }
         });
 
-        // 1. Handle Function Calls
         const calls = result.candidates?.[0]?.content?.parts?.filter(p => p.functionCall);
         if (calls && calls.length > 0) {
-            const functionResponses = calls.map(part => {
+            const functionResponses = await Promise.all(calls.map(async (part) => {
                 const call = part.functionCall!;
-                const response = executeTool(call.name, call.args);
+                const response = await executeTool(call.name, call.args); // executeTool handles searchWeb logic
                 return {
                     functionResponse: {
                         name: call.name,
                         response: response
                     }
                 };
-            });
+            }));
             
-            // Add tool usage to history and call model again
             const newHistory = [
                 ...contents,
-                result.candidates![0].content, // The model's request to call function
-                { role: 'user', parts: functionResponses } // The result of the function
+                result.candidates![0].content, 
+                { role: 'user', parts: functionResponses }
             ];
             
-            // Recurse: Ask model to generate final text based on tool result
             const finalResult = await ai.models.generateContent({
                 model: CHAT_MODEL,
                 contents: newHistory,
@@ -599,7 +615,6 @@ export const useLuna = () => {
             });
             return finalResult;
         }
-
         return result;
       };
 
@@ -609,16 +624,16 @@ export const useLuna = () => {
       }));
 
       const currentParts: any[] = [];
-      if (imageBase64) {
-          const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
-          currentParts.push({ inlineData: { mimeType: 'image/jpeg', data: cleanBase64 } });
-      }
+      if (imageBase64) currentParts.push({ inlineData: { mimeType: 'image/jpeg', data: imageBase64.split(',')[1] || imageBase64 } });
       if (text.trim()) currentParts.push({ text: text });
 
       const chatResponse = await generateResponse(history, currentParts);
       
       const responseText = chatResponse.text || "";
-      const metadata = chatResponse.candidates?.[0]?.groundingMetadata;
+      
+      // If the specialist agent ran, we have metadata in the ref. Attach it now.
+      const metadata = pendingGroundingMetadata.current || chatResponse.candidates?.[0]?.groundingMetadata;
+      pendingGroundingMetadata.current = undefined; // Clear for next turn
       
       const aiMsg: Message = { 
         id: (Date.now() + 1).toString(), 
@@ -629,7 +644,6 @@ export const useLuna = () => {
       };
       setMessages(prev => [...prev, aiMsg]);
 
-      // Generate Audio
       const ttsResult = await ai.models.generateContent({
         model: TTS_MODEL,
         contents: { parts: [{ text: responseText }] },
@@ -643,7 +657,6 @@ export const useLuna = () => {
          stopAudio(); 
          await playAudioBuffer(audioParts[0].inlineData.data, 24000);
       }
-
     } catch (e) {
       console.error("Text Chat Error", e);
     }
@@ -651,11 +664,9 @@ export const useLuna = () => {
 
   return {
     connectionState, messages, volume, isAiSpeaking, language, systemInstruction, inputMode, noiseThreshold,
-    tasks, // EXPORT TASKS
-    manualAddTask, manualToggleTask, manualDeleteTask, // EXPORT HANDLERS
+    tasks, manualAddTask, manualToggleTask, manualDeleteTask,
     connectLive, disconnectLive, sendTextMessage, stopAudio, toggleLanguage,
     setSystemInstruction, setInputMode, setNoiseThreshold, setIsPushingToTalk, triggerResponse,
-    // EXPORT TIMER
     timerMode, timeLeft, isTimerActive, deepFocusMode, setDeepFocusMode,
     handleStartTimer, handleStopTimer, handleSwitchMode, handleResetTimer
   };

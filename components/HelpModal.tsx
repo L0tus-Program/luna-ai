@@ -1,4 +1,3 @@
-
 import React from 'react';
 import { X, Mic, MessageSquare, Timer, CheckSquare, Globe, Image as ImageIcon, Sparkles, HelpCircle, VolumeX } from 'lucide-react';
 import { Language } from '../types';
@@ -34,13 +33,13 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, language 
         bullets: [
           "Auto (VAD): Ela ouve automaticamente.",
           "Push-to-Talk (PTT): Segure para falar.",
-          "Botão Stop (Quadrado): Interrompe a fala dela imediatamente se ela estiver falando muito."
+          "Botão Stop (Quadrado): Interrompe a fala dela imediatamente."
         ]
       },
       {
         icon: <Globe className="text-blue-400" />,
-        title: "Busca na Web (Google Grounding)",
-        desc: "A Luna tem acesso à internet em tempo real. Pergunte sobre notícias, documentação de código ou fatos recentes e ela pesquisará no Google para você."
+        title: "Busca na Web (Smart Agent)",
+        desc: "Não há comandos especiais. Se você perguntar algo que a Luna não sabe, ela usará automaticamente o agente de pesquisa para encontrar a resposta no Google para você."
       },
       {
         icon: <ImageIcon className="text-emerald-400" />,
@@ -59,11 +58,10 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, language 
       {
         icon: <CheckSquare className="text-rose-400" />,
         title: "Lista de Tarefas Inteligente",
-        desc: "Você pode gerenciar tarefas manualmente ou por voz! Tente dizer:",
+        desc: "A Luna decide sozinha quando você quer ajuda com tarefas.",
         bullets: [
-          "'Luna, adiciona comprar café na minha lista.'",
-          "'Marcar a tarefa de debug como feita.'",
-          "'O que eu tenho pra fazer hoje?'"
+          "Fale naturalmente: 'Tenho que ir ao médico', 'Lembre de comprar pão'.",
+          "Ela adicionará à lista na aba 'Foco' automaticamente."
         ]
       }
     ]
@@ -88,13 +86,13 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, language 
         bullets: [
           "Auto (VAD): She listens automatically.",
           "Push-to-Talk (PTT): Hold to speak.",
-          "Stop Button (Square): Immediately silences her if she is talking too much."
+          "Stop Button (Square): Immediately silences her."
         ]
       },
       {
         icon: <Globe className="text-blue-400" />,
-        title: "Web Search (Google Grounding)",
-        desc: "Luna has real-time internet access. Ask about news, code documentation, or recent facts, and she will Google it for you."
+        title: "Web Search (Smart Agent)",
+        desc: "No special commands needed. If you ask something Luna doesn't know, she will automatically use the research agent to find the answer on Google."
       },
       {
         icon: <ImageIcon className="text-emerald-400" />,
@@ -113,11 +111,10 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, language 
       {
         icon: <CheckSquare className="text-rose-400" />,
         title: "Smart Task List",
-        desc: "You can manage tasks manually or by voice! Try saying:",
+        desc: "Luna autonomously decides when you need task help.",
         bullets: [
-          "'Luna, add buy coffee to my list.'",
-          "'Mark the debug task as done.'",
-          "'What do I have to do today?'"
+          "Speak naturally: 'I need to go to the doctor', 'Remind me to buy bread'.",
+          "She will automatically add it to the list in the 'Focus' tab."
         ]
       }
     ]
