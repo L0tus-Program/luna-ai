@@ -1,7 +1,9 @@
+
 import React, { useState, useRef, useEffect } from 'react';
 import { Mic, MicOff, Send, MessageSquare, Settings, Languages, Hand } from 'lucide-react';
 import { ConnectionState, Message, Language, InputMode } from '../types';
 import { clsx } from 'clsx';
+import { ChatMessage } from './ChatMessage';
 
 interface ControlPanelProps {
   connectionState: ConnectionState;
@@ -198,25 +200,11 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
         )}
         {messages.map((msg) => (
-          <div 
+          <ChatMessage 
             key={msg.id} 
-            className={clsx(
-              "flex flex-col max-w-[85%]",
-              msg.role === 'user' ? "self-end items-end" : "self-start items-start"
-            )}
-          >
-            <div className={clsx(
-              "px-4 py-2 rounded-2xl text-sm leading-relaxed",
-              msg.role === 'user' 
-                ? "bg-purple-600 text-white rounded-br-none"
-                : "bg-slate-700 text-slate-200 rounded-bl-none"
-            )}>
-              {msg.text}
-            </div>
-            <span className="text-[10px] text-slate-500 mt-1 px-1">
-               {msg.role === 'user' ? t.you : t.luna}
-            </span>
-          </div>
+            message={msg} 
+            translations={{ you: t.you, luna: t.luna }}
+          />
         ))}
         <div ref={chatEndRef} />
       </div>
