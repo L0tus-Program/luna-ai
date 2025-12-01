@@ -10,6 +10,7 @@ export interface Message {
   role: 'user' | 'assistant';
   text: string;
   timestamp: number;
+  image?: string; // Base64 image string
 }
 
 export interface AudioVisualizerState {

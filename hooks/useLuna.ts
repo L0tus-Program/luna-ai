@@ -186,9 +186,6 @@ export const useLuna = () => {
     nextStartTimeRef.current = 0;
     // Visually stop speaking immediately
     setIsAiSpeaking(false);
-    
-    // Also try to interrupt live model if possible (by sending a new empty frame or just letting it continue in background but muted locally)
-    // For now, local mute is sufficient for user experience.
   }, []);
 
   // Helper to append streamed text to messages
@@ -197,15 +194,9 @@ export const useLuna = () => {
       const lastMsg = prev[prev.length - 1];
       const targetIdRef = role === 'user' ? currentUserMessageIdRef : currentAiMessageIdRef;
       
-      // Conditions to create a NEW bubble:
-      // 1. We don't have an active ID for this role.
-      // 2. The explicit 'isNewTurn' flag is passed (e.g., turnComplete was fired previously).
-      // 3. The last message in the array is NOT the one we are tracking (interruption happened).
-      
       let shouldCreateNew = !targetIdRef.current || isNewTurn;
       
       if (!shouldCreateNew && lastMsg && lastMsg.id !== targetIdRef.current) {
-         // If the last message on screen is from the OTHER person, we need a new bubble
          shouldCreateNew = true;
       }
 
@@ -214,7 +205,6 @@ export const useLuna = () => {
         targetIdRef.current = newId;
         return [...prev, { id: newId, role, text, timestamp: Date.now() }];
       } else {
-        // Update existing
         return prev.map(msg => 
           msg.id === targetIdRef.current 
             ? { ...msg, text: msg.text + text }
@@ -240,7 +230,6 @@ export const useLuna = () => {
 
       const inputCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
       const source = inputCtx.createMediaStreamSource(stream);
-      // Reduce buffer size to 2048 (approx 128ms) for lower latency
       const processor = inputCtx.createScriptProcessor(2048, 1, 1);
       
       inputSourceRef.current = source;
@@ -291,19 +280,9 @@ export const useLuna = () => {
                  updateStreamedMessage('assistant', text, false);
                }
              }
-
-             // Handle Turn Complete (Optional cleanup)
-             if (serverContent?.turnComplete) {
-                // We don't strictly need to nullify refs here because the next 
-                // updateStreamedMessage call will handle the logic of "lastMsg !== targetId",
-                // but setting them to null helps force a clean break logic if needed.
-                // For now, we keep them active to handle late-arriving chunks, 
-                // relying on the message-interleaving logic in updateStreamedMessage.
-             }
              
              if (serverContent?.interrupted) {
                stopAudio();
-               // Force new bubble next time AI speaks
                currentAiMessageIdRef.current = null;
              }
           },
@@ -328,20 +307,15 @@ export const useLuna = () => {
       processor.onaudioprocess = (e) => {
         const inputData = e.inputBuffer.getChannelData(0);
         
-        // Calculate basic volume for gating
         let maxVal = 0;
         for (let i = 0; i < inputData.length; i++) {
           const v = Math.abs(inputData[i]);
           if (v > maxVal) maxVal = v;
         }
-        const currentVol = maxVal * 100; // Rough 0-100 scale
+        const currentVol = maxVal * 100; 
 
         const { inputMode, noiseThreshold } = audioConfigRef.current;
         const isPTT = inputMode === 'push-to-talk';
-        
-        // Logic:
-        // If PTT: only send if button pressed.
-        // If VAD: only send if volume > threshold (basic noise gate).
         
         let shouldSend = false;
         
@@ -389,38 +363,72 @@ export const useLuna = () => {
     currentAiMessageIdRef.current = null;
   };
 
-  const sendTextMessage = async (text: string) => {
+  const sendTextMessage = async (text: string, imageBase64?: string) => {
     ensureAudioContext();
     
     // Add User Message Immediately to UI
-    const userMsg: Message = { id: Date.now().toString(), role: 'user', text, timestamp: Date.now() };
+    // If image exists, add it to the message object for rendering
+    const userMsg: Message = { 
+        id: Date.now().toString(), 
+        role: 'user', 
+        text, 
+        timestamp: Date.now(),
+        image: imageBase64 
+    };
     setMessages(prev => [...prev, userMsg]);
 
     try {
       // 1. If Live Session is active, use that (fastest, keeps live context)
       if (connectionState === ConnectionState.CONNECTED && sessionRef.current) {
-        // Send text to the model
-        sessionRef.current.send(text);
         
-        // Note: The AI's response will come back via 'onmessage' with 'outputAudioTranscription'.
-        // So we don't need to manually add the AI response here.
+        // If there is an image, send it as RealtimeInput FIRST
+        if (imageBase64) {
+           // Strip prefix (data:image/jpeg;base64,) if present for API
+           const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
+           sessionRef.current.sendRealtimeInput({
+               media: {
+                   mimeType: 'image/jpeg',
+                   data: cleanBase64
+               }
+           });
+        }
+
+        // Send text to the model
+        if (text.trim()) {
+            sessionRef.current.send(text);
+        }
+        
         return;
       }
 
-      // 2. If Text Mode (Disconnected), construct history manually to keep context
+      // 2. If Text Mode (Disconnected)
       if (!process.env.API_KEY) return;
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
-      // Build history from previous messages
+      // Build history
       const history = messagesRef.current.map(msg => ({
         role: msg.role === 'user' ? 'user' : 'model',
-        parts: [{ text: msg.text }]
+        parts: [{ text: msg.text }] // Note: History currently ignores previous images to save tokens, can be improved
       }));
 
-      // Add current message to history
+      // Current User Content
+      const currentParts: any[] = [];
+      if (imageBase64) {
+          const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
+          currentParts.push({
+              inlineData: {
+                  mimeType: 'image/jpeg',
+                  data: cleanBase64
+              }
+          });
+      }
+      if (text.trim()) {
+          currentParts.push({ text: text });
+      }
+
       const contents = [
         ...history,
-        { role: 'user', parts: [{ text: text }] }
+        { role: 'user', parts: currentParts }
       ];
 
       const chatResponse = await ai.models.generateContent({
@@ -450,7 +458,7 @@ export const useLuna = () => {
 
       const audioParts = ttsResult.candidates?.[0]?.content?.parts;
       if (audioParts && audioParts[0]?.inlineData?.data) {
-         stopAudio(); // Clear any existing audio before playing new one
+         stopAudio(); 
          await playAudioBuffer(audioParts[0].inlineData.data, 24000);
       }
 

@@ -1,4 +1,3 @@
-
 import React, { useState } from 'react';
 import { clsx } from 'clsx';
 import { Copy, Check, Terminal } from 'lucide-react';
@@ -109,11 +108,22 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, translations 
       )}
     >
       <div className={clsx(
-        "px-4 py-3 rounded-2xl text-sm shadow-md transition-all",
+        "px-4 py-3 rounded-2xl text-sm shadow-md transition-all overflow-hidden",
         isUser 
           ? "bg-gradient-to-br from-purple-600 to-purple-700 text-white rounded-br-none border border-purple-500/30"
           : "bg-slate-800/90 text-slate-200 rounded-bl-none border border-slate-700/50 backdrop-blur-sm"
       )}>
+        {/* Render Image if present */}
+        {message.image && (
+          <div className="mb-3 rounded-lg overflow-hidden border border-white/10">
+            <img 
+              src={message.image} 
+              alt="Uploaded content" 
+              className="max-w-full h-auto max-h-[200px] object-cover"
+            />
+          </div>
+        )}
+
         {renderContent(message.text)}
       </div>
       
