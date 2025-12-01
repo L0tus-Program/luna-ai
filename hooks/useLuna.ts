@@ -84,6 +84,11 @@ const TIMER_MODES: Record<TimerMode, number> = {
   longBreak: 15 * 60
 };
 
+// --- HELPER: Safe API Key Retrieval ---
+const getApiKey = () => {
+  return process.env.API_KEY || '';
+};
+
 export const useLuna = () => {
   const [connectionState, setConnectionState] = useState<ConnectionState>(ConnectionState.DISCONNECTED);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -125,9 +130,6 @@ export const useLuna = () => {
   
   const audioConfigRef = useRef({ inputMode, noiseThreshold });
   const messagesRef = useRef<Message[]>([]);
-  
-  const currentAiMessageIdRef = useRef<string | null>(null);
-  const currentUserMessageIdRef = useRef<string | null>(null);
   
   useEffect(() => {
     audioConfigRef.current = { inputMode, noiseThreshold };
@@ -239,8 +241,10 @@ export const useLuna = () => {
     const hiddenMsg: Message = { id: Date.now().toString(), role: 'user', text: prompt, timestamp: Date.now(), hidden: true };
     setMessages(prev => [...prev, hiddenMsg]);
     
-    if (!process.env.API_KEY) return;
-    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+    const apiKey = getApiKey();
+    if (!apiKey) return;
+    
+    const ai = new GoogleGenAI({ apiKey });
     // Use last 10 messages for context + the hidden prompt
     const history = [...messagesRef.current.slice(-10), hiddenMsg].map(msg => ({ role: msg.role === 'user' ? 'user' : 'model', parts: [{ text: msg.text }] }));
     try {
@@ -372,19 +376,19 @@ export const useLuna = () => {
 
 
   // --- CHAT LOGIC ---
-  const updateStreamedMessage = (role: 'user' | 'assistant', text: string, isNewTurn: boolean) => {
+  const updateStreamedMessage = (role: 'user' | 'assistant', text: string) => {
     setMessages(prev => {
       const lastMsg = prev[prev.length - 1];
-      const targetIdRef = role === 'user' ? currentUserMessageIdRef : currentAiMessageIdRef;
-      let shouldCreateNew = !targetIdRef.current || isNewTurn;
-      if (!shouldCreateNew && lastMsg && lastMsg.id !== targetIdRef.current) shouldCreateNew = true;
-
-      if (shouldCreateNew) {
-        const newId = Date.now().toString() + Math.random().toString().slice(2);
-        targetIdRef.current = newId;
-        return [...prev, { id: newId, role, text, timestamp: Date.now() }];
+      // If the last message is from the same role, append text.
+      // We check for groundingMetadata to avoid appending to a completed Search response if one exists (optional safety)
+      if (lastMsg && lastMsg.role === role && !lastMsg.groundingMetadata) {
+        return [
+          ...prev.slice(0, -1),
+          { ...lastMsg, text: lastMsg.text + text }
+        ];
       } else {
-        return prev.map(msg => msg.id === targetIdRef.current ? { ...msg, text: msg.text + text } : msg);
+        // Otherwise, create a new bubble
+        return [...prev, { id: Date.now().toString(), role, text, timestamp: Date.now() }];
       }
     });
   };
@@ -393,8 +397,11 @@ export const useLuna = () => {
     try {
       ensureAudioContext();
       setConnectionState(ConnectionState.CONNECTING);
-      if (!process.env.API_KEY) throw new Error("API Key not found");
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+      
+      const apiKey = getApiKey();
+      if (!apiKey) throw new Error("API Key not found");
+      
+      const ai = new GoogleGenAI({ apiKey });
       aiRef.current = ai;
 
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -450,12 +457,16 @@ export const useLuna = () => {
              if (base64Audio) await playAudioBuffer(base64Audio, 24000);
 
              // Transcriptions
-             if (serverContent?.inputTranscription?.text) updateStreamedMessage('user', serverContent.inputTranscription.text, false);
-             if (serverContent?.outputTranscription?.text) updateStreamedMessage('assistant', serverContent.outputTranscription.text, false);
+             if (serverContent?.inputTranscription?.text) {
+                 updateStreamedMessage('user', serverContent.inputTranscription.text);
+             }
+             if (serverContent?.outputTranscription?.text) {
+                 updateStreamedMessage('assistant', serverContent.outputTranscription.text);
+             }
              
              if (serverContent?.interrupted) {
                stopAudio();
-               currentAiMessageIdRef.current = null;
+               // We don't force ID reset anymore since we rely on role-switching
              }
           },
           onclose: () => {
@@ -510,8 +521,7 @@ export const useLuna = () => {
     setConnectionState(ConnectionState.DISCONNECTED);
     sessionRef.current = null;
     sessionPromiseRef.current = null;
-    currentUserMessageIdRef.current = null;
-    currentAiMessageIdRef.current = null;
+    // Reset Refs not needed for new logic
   };
 
   const sendTextMessage = async (text: string, imageBase64?: string) => {
@@ -542,8 +552,10 @@ export const useLuna = () => {
       }
 
       // 2. Fallback / Standard Mode (HTTP)
-      if (!process.env.API_KEY) return;
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+      const apiKey = getApiKey();
+      if (!apiKey) return;
+      
+      const ai = new GoogleGenAI({ apiKey });
 
       // Recursive function to handle tool calls in Chat mode
       const generateResponse = async (history: any[], currentParts: any[]) => {
