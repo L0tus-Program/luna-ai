@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useLuna } from './hooks/useLuna';
 import { Avatar } from './components/Avatar';
 import { ControlPanel } from './components/ControlPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
-import { Sparkles, HelpCircle } from 'lucide-react';
+import { Sparkles, HelpCircle, GripVertical } from 'lucide-react';
 
 export default function App() {
   const { 
@@ -45,6 +45,39 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
 
+  // --- RESIZE LOGIC ---
+  const [sidebarWidth, setSidebarWidth] = useState(450);
+  const [isResizing, setIsResizing] = useState(false);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+
+  const startResizing = useCallback(() => {
+    setIsResizing(true);
+  }, []);
+
+  const stopResizing = useCallback(() => {
+    setIsResizing(false);
+  }, []);
+
+  const resize = useCallback((mouseMoveEvent: MouseEvent) => {
+    if (isResizing) {
+      // Calculate new width from the right edge of the screen
+      const newWidth = window.innerWidth - mouseMoveEvent.clientX;
+      // Limits: Min 320px, Max 800px
+      if (newWidth > 320 && newWidth < 800) {
+        setSidebarWidth(newWidth);
+      }
+    }
+  }, [isResizing]);
+
+  useEffect(() => {
+    window.addEventListener("mousemove", resize);
+    window.addEventListener("mouseup", stopResizing);
+    return () => {
+      window.removeEventListener("mousemove", resize);
+      window.removeEventListener("mouseup", stopResizing);
+    };
+  }, [resize, stopResizing]);
+
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col md:flex-row overflow-hidden relative selection:bg-pink-500/30">
       
@@ -56,7 +89,7 @@ export default function App() {
       </div>
 
       {/* Main Content Area - Avatar */}
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center p-6 lg:p-12 min-h-[50vh]">
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center p-6 lg:p-12 min-h-[50vh] transition-all duration-100">
         
         {/* Branding */}
         <div className="absolute top-6 left-6 flex items-center gap-2">
@@ -78,37 +111,53 @@ export default function App() {
         </div>
       </main>
 
-      {/* Sidebar - Controls */}
-      <aside className="relative z-20 w-full md:w-[400px] lg:w-[450px] p-4 md:p-6 bg-slate-950/50 md:bg-transparent backdrop-blur-sm md:backdrop-blur-none flex flex-col justify-end md:justify-center border-t md:border-t-0 md:border-l border-white/5">
-        <ControlPanel 
-          connectionState={connectionState}
-          onConnect={connectLive}
-          onDisconnect={disconnectLive}
-          onSendText={sendTextMessage}
-          messages={messages}
-          language={language}
-          onToggleLanguage={toggleLanguage}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          inputMode={inputMode}
-          setIsPushingToTalk={setIsPushingToTalk}
-          onStopAudio={stopAudio}
-          isAiSpeaking={isAiSpeaking}
-          // Focus Panel Props
-          timerMode={timerMode}
-          timeLeft={timeLeft}
-          isTimerActive={isTimerActive}
-          onTimerStart={handleStartTimer}
-          onTimerStop={handleStopTimer}
-          onTimerReset={handleResetTimer}
-          onTimerSwitchMode={handleSwitchMode}
-          deepFocusMode={deepFocusMode}
-          setDeepFocusMode={setDeepFocusMode}
-          // Task Props
-          tasks={tasks}
-          onAddTask={manualAddTask}
-          onToggleTask={manualToggleTask}
-          onDeleteTask={manualDeleteTask}
-        />
+      {/* Resizable Sidebar */}
+      <aside 
+        ref={sidebarRef}
+        style={{ width: window.innerWidth >= 768 ? sidebarWidth : '100%' }}
+        className="relative z-20 w-full md:h-screen p-4 md:p-0 bg-slate-950/50 md:bg-transparent backdrop-blur-sm md:backdrop-blur-none flex flex-col justify-end md:justify-center border-t md:border-t-0 border-white/5 transition-[width] duration-0 ease-linear"
+      >
+        {/* Drag Handle (Desktop Only) */}
+        <div 
+           onMouseDown={startResizing}
+           className="hidden md:flex absolute left-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-pink-500/50 active:bg-pink-500 z-50 items-center justify-center group transition-colors"
+           title="Drag to resize"
+        >
+            <div className="h-8 w-1 rounded-full bg-slate-700 group-hover:bg-white transition-colors" />
+        </div>
+
+        {/* Content Container */}
+        <div className="h-full w-full md:pl-1.5 md:border-l border-slate-800">
+            <ControlPanel 
+              connectionState={connectionState}
+              onConnect={connectLive}
+              onDisconnect={disconnectLive}
+              onSendText={sendTextMessage}
+              messages={messages}
+              language={language}
+              onToggleLanguage={toggleLanguage}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              inputMode={inputMode}
+              setIsPushingToTalk={setIsPushingToTalk}
+              onStopAudio={stopAudio}
+              isAiSpeaking={isAiSpeaking}
+              // Focus Panel Props
+              timerMode={timerMode}
+              timeLeft={timeLeft}
+              isTimerActive={isTimerActive}
+              onTimerStart={handleStartTimer}
+              onTimerStop={handleStopTimer}
+              onTimerReset={handleResetTimer}
+              onTimerSwitchMode={handleSwitchMode}
+              deepFocusMode={deepFocusMode}
+              setDeepFocusMode={setDeepFocusMode}
+              // Task Props
+              tasks={tasks}
+              onAddTask={manualAddTask}
+              onToggleTask={manualToggleTask}
+              onDeleteTask={manualDeleteTask}
+            />
+        </div>
       </aside>
 
       {/* Floating Help Button */}
@@ -119,6 +168,11 @@ export default function App() {
       >
         <HelpCircle size={24} className="group-hover:animate-pulse" />
       </button>
+
+      {/* Global Overlay during resizing to prevent iframe stealing events */}
+      {isResizing && (
+        <div className="fixed inset-0 z-[100] cursor-col-resize" />
+      )}
 
       {/* Modals */}
       <SettingsModal 

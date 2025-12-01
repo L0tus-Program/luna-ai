@@ -219,8 +219,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   return (
     <div 
         className={clsx(
-            "flex flex-col h-full max-h-[600px] w-full max-w-md bg-slate-900/80 backdrop-blur-xl border rounded-2xl shadow-2xl overflow-hidden relative transition-all",
-            isDragging ? "border-pink-500 scale-[1.02] shadow-pink-500/20" : "border-slate-700/50"
+            "flex flex-col h-full w-full bg-slate-900/80 backdrop-blur-xl md:rounded-l-2xl shadow-2xl overflow-hidden relative transition-all",
+            isDragging ? "border-pink-500 shadow-pink-500/20" : "border-slate-700/50"
         )}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -236,7 +236,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       )}
 
       {/* Header */}
-      <div className="p-3 border-b border-slate-700/50 flex flex-col gap-3 bg-slate-900/50">
+      <div className="flex-none p-3 border-b border-slate-700/50 flex flex-col gap-3 bg-slate-900/50">
         
         {/* Top Row: Title + Settings */}
         <div className="flex items-center justify-between">
@@ -335,7 +335,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       {activeTab === 'chat' ? (
         <>
           {/* Messages Area */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 overflow-y-auto min-h-0 p-4 space-y-4 custom-scrollbar">
             {messages.filter(m => !m.hidden).length === 0 && (
                 <div className="h-full flex flex-col items-center justify-center text-slate-500 text-sm text-center p-4">
                     <p>{t.introTitle}</p>
@@ -356,8 +356,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
           {/* Image Preview Area */}
           {selectedImage && (
-            <div className="px-4 pb-2 bg-slate-900/50 border-t border-slate-700/50 flex items-center gap-3 animate-fade-in">
-               <div className="relative group">
+            <div className="flex-none px-4 pb-2 bg-slate-900/50 border-t border-slate-700/50 flex items-center gap-3 animate-fade-in">
+               <div className="relative group mt-2">
                   <img src={selectedImage} alt="Preview" className="h-16 w-16 object-cover rounded-lg border border-slate-600" />
                   <button 
                     onClick={clearImage}
@@ -366,12 +366,12 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     <X size={12} />
                   </button>
                </div>
-               <span className="text-xs text-slate-400 italic">{t.imageTip}</span>
+               <span className="text-xs text-slate-400 italic mt-2">{t.imageTip}</span>
             </div>
           )}
 
           {/* Input Area */}
-          <form onSubmit={handleSubmit} className="p-4 border-t border-slate-700/50 bg-slate-900/50">
+          <form onSubmit={handleSubmit} className="flex-none p-4 border-t border-slate-700/50 bg-slate-900/50">
             <div className="flex gap-2 items-center">
               <input 
                 type="file" 
