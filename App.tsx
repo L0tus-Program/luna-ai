@@ -41,7 +41,8 @@ export default function App() {
     handleResetTimer,
     handleSwitchMode,
     // Processing State
-    isProcessing
+    isProcessing,
+    clearHistory
   } = useLuna();
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -145,6 +146,7 @@ export default function App() {
               onStopAudio={stopAudio}
               isAiSpeaking={isAiSpeaking}
               isProcessing={isProcessing}
+              onClearHistory={clearHistory}
               // Focus Panel Props
               timerMode={timerMode}
               timeLeft={timeLeft}

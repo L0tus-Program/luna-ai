@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Mic, MicOff, Send, MessageSquare, Settings, Languages, Hand, Square, Image as ImageIcon, X, UploadCloud, Timer, MessagesSquare, Loader2 } from 'lucide-react';
+import { Mic, MicOff, Send, MessageSquare, Settings, Languages, Hand, Square, Image as ImageIcon, X, UploadCloud, Timer, MessagesSquare, Loader2, Trash2 } from 'lucide-react';
 import { ConnectionState, Message, Language, InputMode, Task, TimerMode } from '../types';
 import { clsx } from 'clsx';
 import { ChatMessage } from './ChatMessage';
@@ -19,6 +19,7 @@ interface ControlPanelProps {
   onStopAudio: () => void;
   isAiSpeaking: boolean;
   isProcessing?: boolean; // New prop for loading state
+  onClearHistory: () => void; // New prop for clearing history
   // Focus Panel Props
   timerMode: TimerMode;
   timeLeft: number;
@@ -50,6 +51,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onStopAudio,
   isAiSpeaking,
   isProcessing = false,
+  onClearHistory,
   timerMode,
   timeLeft,
   isTimerActive,
@@ -172,7 +174,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     imageTip: "Imagem anexada",
     dropHere: "Solte a imagem aqui!",
     tabChat: "Chat",
-    tabFocus: "Foco"
+    tabFocus: "Foco",
+    clearChat: "Limpar Conversa"
   } : {
     chatTitle: "Luna",
     startCall: "Start Call",
@@ -192,7 +195,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     imageTip: "Image attached",
     dropHere: "Drop image here!",
     tabChat: "Chat",
-    tabFocus: "Focus"
+    tabFocus: "Focus",
+    clearChat: "Clear Chat"
   };
 
   // Handler for PTT
@@ -247,6 +251,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </h2>
             
             <div className="flex items-center gap-1">
+                 <button
+                    onClick={onClearHistory}
+                    title={t.clearChat}
+                    className="p-2 text-slate-400 hover:text-red-400 hover:bg-slate-800 rounded-full transition-colors"
+                >
+                    <Trash2 size={18} />
+                </button>
+                <div className="w-px h-4 bg-slate-700 mx-1"></div>
                 <button
                     onClick={onToggleLanguage}
                     title="Switch Language"

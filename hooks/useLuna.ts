@@ -44,7 +44,6 @@ const CHAT_MODEL = 'gemini-2.5-flash';
 const TTS_MODEL = 'gemini-2.5-flash-preview-tts';
 
 // --- MULTI-AGENT TOOL DEFINITIONS ---
-// Luna Main Agent Tools (She does NOT have googleSearch directly to avoid API conflicts)
 const lunaTools: Tool[] = [{
   functionDeclarations: [
     {
@@ -118,26 +117,64 @@ const getApiKey = () => {
   return '';
 };
 
+// --- HELPER: Local Storage ---
+const loadFromStorage = <T>(key: string, defaultValue: T): T => {
+  if (typeof window === 'undefined') return defaultValue;
+  try {
+    const item = window.localStorage.getItem(key);
+    return item ? JSON.parse(item) : defaultValue;
+  } catch (error) {
+    console.warn(`Error loading ${key} from localStorage`, error);
+    return defaultValue;
+  }
+};
+
+const saveToStorage = (key: string, value: any) => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch (error) {
+    console.warn(`Error saving ${key} to localStorage`, error);
+  }
+};
+
 export const useLuna = () => {
   const [connectionState, setConnectionState] = useState<ConnectionState>(ConnectionState.DISCONNECTED);
-  const [messages, setMessages] = useState<Message[]>([]);
+  
+  // Persistent State: Messages
+  const [messages, setMessages] = useState<Message[]>(() => loadFromStorage('luna_messages', []));
+  
   const [volume, setVolume] = useState(0);
   const [isAiSpeaking, setIsAiSpeaking] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false); // New Processing State
+  const [isProcessing, setIsProcessing] = useState(false);
   
-  // Settings
-  const [language, setLanguage] = useState<Language>('pt');
-  const [systemInstruction, setSystemInstruction] = useState(DEFAULT_PERSONALITY_PT);
-  const [inputMode, setInputMode] = useState<InputMode>('voice-activity');
-  const [noiseThreshold, setNoiseThreshold] = useState(2); 
+  // Persistent Settings
+  const [language, setLanguage] = useState<Language>(() => loadFromStorage('luna_language', 'pt'));
+  const [systemInstruction, setSystemInstruction] = useState(() => 
+    loadFromStorage('luna_system_instruction', DEFAULT_PERSONALITY_PT)
+  );
+  const [inputMode, setInputMode] = useState<InputMode>(() => 
+    loadFromStorage('luna_input_mode', 'voice-activity')
+  );
+  const [noiseThreshold, setNoiseThreshold] = useState(() => 
+    loadFromStorage('luna_noise_threshold', 2)
+  );
 
-  // Task State
-  const [tasks, setTasks] = useState<Task[]>([]);
+  // Persistent Tasks
+  const [tasks, setTasks] = useState<Task[]>(() => loadFromStorage('luna_tasks', []));
   const tasksRef = useRef<Task[]>([]); 
 
   useEffect(() => {
     tasksRef.current = tasks;
+    saveToStorage('luna_tasks', tasks);
   }, [tasks]);
+
+  // Save effects
+  useEffect(() => saveToStorage('luna_messages', messages), [messages]);
+  useEffect(() => saveToStorage('luna_language', language), [language]);
+  useEffect(() => saveToStorage('luna_system_instruction', systemInstruction), [systemInstruction]);
+  useEffect(() => saveToStorage('luna_input_mode', inputMode), [inputMode]);
+  useEffect(() => saveToStorage('luna_noise_threshold', noiseThreshold), [noiseThreshold]);
 
   // Timer State
   const [timerMode, setTimerMode] = useState<TimerMode>('focus');
@@ -161,7 +198,6 @@ export const useLuna = () => {
   const audioConfigRef = useRef({ inputMode, noiseThreshold });
   const messagesRef = useRef<Message[]>([]);
   
-  // Metadata Ref to transfer grounding data from Tool Agent -> Chat UI
   const pendingGroundingMetadata = useRef<GroundingMetadata | undefined>(undefined);
 
   useEffect(() => {
@@ -181,7 +217,6 @@ export const useLuna = () => {
         ? "\n\nIMPORTANTE: Responda SEMPRE em Português do Brasil."
         : "\n\nIMPORTANT: ALWAYS answer in English.";
     
-    // Explicitly append tool usage reminder to override personality drift
     const toolReminder = language === 'pt'
         ? "\n\nLEMBRETE: Se o usuário pediu uma ação (Tarefa/Busca), USE A FERRAMENTA. Não responda apenas com texto."
         : "\n\nREMINDER: If user requested an action (Task/Search), USE THE TOOL. Do not just reply with text.";
@@ -192,6 +227,7 @@ export const useLuna = () => {
   const toggleLanguage = () => {
     setLanguage(prev => {
       const newLang = prev === 'en' ? 'pt' : 'en';
+      // Only reset instruction if it was the default one, otherwise keep custom personality
       if (prev === 'en' && systemInstruction === DEFAULT_PERSONALITY_EN) {
         setSystemInstruction(DEFAULT_PERSONALITY_PT);
       } else if (prev === 'pt' && systemInstruction === DEFAULT_PERSONALITY_PT) {
@@ -199,6 +235,13 @@ export const useLuna = () => {
       }
       return newLang;
     });
+  };
+
+  const clearHistory = () => {
+    if (window.confirm(language === 'pt' ? 'Tem certeza que deseja apagar todo o histórico de conversa?' : 'Are you sure you want to clear the conversation history?')) {
+        setMessages([]);
+        localStorage.removeItem('luna_messages');
+    }
   };
 
   // --- AUDIO LOGIC ---
@@ -278,8 +321,9 @@ export const useLuna = () => {
     const apiKey = getApiKey();
     if (!apiKey) return;
     
-    // We don't block UI for triggers (timers), but technically it is processing
+    // Using HTTP mode
     const ai = new GoogleGenAI({ apiKey });
+    // Use last 10 messages for context + hidden prompt
     const history = [...messagesRef.current.slice(-10), hiddenMsg].map(msg => ({ role: msg.role === 'user' ? 'user' : 'model', parts: [{ text: msg.text }] }));
     try {
         const chatResponse = await ai.models.generateContent({
@@ -350,24 +394,21 @@ export const useLuna = () => {
   const runSearchAgent = async (query: string, apiKey: string) => {
       console.log(`[Search Agent] Starting search for: "${query}"`);
       const ai = new GoogleGenAI({ apiKey });
-      
-      // Specialist Agent Config: Only has googleSearch
       const response = await ai.models.generateContent({
           model: CHAT_MODEL,
           contents: `Please search for: "${query}" and summarize the results relevant to the user request.`,
           config: {
-              tools: [{ googleSearch: {} }] // Only search tool
+              tools: [{ googleSearch: {} }]
           }
       });
 
       const text = response.text || "I found some information.";
       const metadata = response.candidates?.[0]?.groundingMetadata;
       console.log(`[Search Agent] Found ${metadata?.groundingChunks?.length || 0} sources.`);
-      
       return { text, metadata };
   };
 
-  // --- TOOL EXECUTION LOGIC (Async now) ---
+  // --- TOOL EXECUTION ---
   const executeTool = async (name: string, args: any): Promise<any> => {
     console.log(`Executing tool: ${name}`, args);
     const currentTasks = tasksRef.current;
@@ -376,11 +417,8 @@ export const useLuna = () => {
     switch (name) {
       case 'searchWeb':
         if (!apiKey) return { result: "Error: No API Key." };
-        // Invoke the Specialist Agent
         const searchResult = await runSearchAgent(args.query, apiKey);
-        // Save metadata to be attached to Luna's final response
         pendingGroundingMetadata.current = searchResult.metadata as GroundingMetadata;
-        // Return the summary text to Luna
         return { result: searchResult.text };
 
       case 'addTask':
@@ -476,7 +514,7 @@ export const useLuna = () => {
           thinkingConfig: { thinkingBudget: 0 },
           inputAudioTranscription: {},
           outputAudioTranscription: {},
-          tools: lunaTools, // USE LUNA TOOLS (No googleSearch directly)
+          tools: lunaTools,
         },
         callbacks: {
           onopen: () => {
@@ -489,7 +527,6 @@ export const useLuna = () => {
                console.log("Live Tool Call:", toolCall);
                const functionResponses = [];
                for (const fc of toolCall.functionCalls) {
-                 // Await the tool execution (which might run the Search Agent)
                  const response = await executeTool(fc.name, fc.args);
                  functionResponses.push({ id: fc.id, name: fc.name, response: response });
                }
@@ -549,7 +586,7 @@ export const useLuna = () => {
     ensureAudioContext();
     const userMsg: Message = { id: Date.now().toString(), role: 'user', text, timestamp: Date.now(), image: imageBase64 };
     setMessages(prev => [...prev, userMsg]);
-    setIsProcessing(true); // START PROCESSING
+    setIsProcessing(true);
 
     try {
       if (connectionState === ConnectionState.CONNECTED && sessionRef.current) {
@@ -557,13 +594,10 @@ export const useLuna = () => {
         if (text.trim() && typeof sessionRef.current.send === 'function') {
             sessionRef.current.send(text);
         }
-        // In Live mode, processing state is less strictly defined by API response awaits, 
-        // but we can release it quickly since it's streaming.
         setTimeout(() => setIsProcessing(false), 500); 
         return;
       }
 
-      // HTTP Mode with Multi-Agent Logic
       const apiKey = getApiKey();
       if (!apiKey) return;
       const ai = new GoogleGenAI({ apiKey });
@@ -571,7 +605,7 @@ export const useLuna = () => {
       const generateResponse = async (history: any[], currentParts: any[]) => {
         const contents = [...history, { role: 'user', parts: currentParts }];
         
-        // Simple Context Hinting to nudge model towards tools without breaking multi-turn
+        // Simple Context Hinting
         const isTaskRequest = /add|adicionar|list|lista|delete|remover|search|buscar/i.test(text);
         if (isTaskRequest) {
            currentParts.push({ text: "\n[SYSTEM: You MUST use a tool for this request. Do not simulate it.]" });
@@ -582,7 +616,7 @@ export const useLuna = () => {
             contents: contents,
             config: {
                 systemInstruction: getEffectiveInstruction(),
-                tools: lunaTools, // Contains searchWeb, addTask, etc.
+                tools: lunaTools, 
                 toolConfig: {
                   functionCallingConfig: { mode: FunctionCallingConfigMode.AUTO }
                 }
@@ -593,7 +627,7 @@ export const useLuna = () => {
         if (calls && calls.length > 0) {
             const functionResponses = await Promise.all(calls.map(async (part) => {
                 const call = part.functionCall!;
-                const response = await executeTool(call.name, call.args); // executeTool handles searchWeb logic
+                const response = await executeTool(call.name, call.args);
                 return {
                     functionResponse: {
                         name: call.name,
@@ -618,9 +652,10 @@ export const useLuna = () => {
         return result;
       };
 
-      const history = messagesRef.current.map(msg => ({
+      // USE FULL HISTORY FROM STATE (which loads from localStorage)
+      const history = messagesRef.current.filter(m => !m.hidden).map(msg => ({
         role: msg.role === 'user' ? 'user' : 'model',
-        parts: [{ text: msg.text }] 
+        parts: [{ text: msg.text + (msg.image ? " [Image Attached]" : "") }] 
       }));
 
       const currentParts: any[] = [];
@@ -630,10 +665,8 @@ export const useLuna = () => {
       const chatResponse = await generateResponse(history, currentParts);
       
       const responseText = chatResponse.text || "";
-      
-      // If the specialist agent ran, we have metadata in the ref. Attach it now.
       const metadata = pendingGroundingMetadata.current || chatResponse.candidates?.[0]?.groundingMetadata;
-      pendingGroundingMetadata.current = undefined; // Clear for next turn
+      pendingGroundingMetadata.current = undefined;
       
       const aiMsg: Message = { 
         id: (Date.now() + 1).toString(), 
@@ -644,7 +677,6 @@ export const useLuna = () => {
       };
       setMessages(prev => [...prev, aiMsg]);
       
-      // CRITICAL UPDATE: Unlock UI here, immediately after text is displayed.
       setIsProcessing(false);
 
       const ttsResult = await ai.models.generateContent({
@@ -662,7 +694,7 @@ export const useLuna = () => {
       }
     } catch (e) {
       console.error("Text Chat Error", e);
-      setIsProcessing(false); // Ensure lock is released on error
+      setIsProcessing(false);
     } 
   };
 
@@ -673,6 +705,6 @@ export const useLuna = () => {
     setSystemInstruction, setInputMode, setNoiseThreshold, setIsPushingToTalk, triggerResponse,
     timerMode, timeLeft, isTimerActive, deepFocusMode, setDeepFocusMode,
     handleStartTimer, handleStopTimer, handleSwitchMode, handleResetTimer,
-    isProcessing // Export state
+    isProcessing, clearHistory 
   };
 };
