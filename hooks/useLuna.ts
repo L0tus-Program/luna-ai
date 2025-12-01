@@ -178,6 +178,19 @@ export const useLuna = () => {
     }
   };
 
+  const stopAudio = useCallback(() => {
+    activeSourcesRef.current.forEach(source => {
+      try { source.stop(); } catch(e) { console.error(e); }
+    });
+    activeSourcesRef.current.clear();
+    nextStartTimeRef.current = 0;
+    // Visually stop speaking immediately
+    setIsAiSpeaking(false);
+    
+    // Also try to interrupt live model if possible (by sending a new empty frame or just letting it continue in background but muted locally)
+    // For now, local mute is sufficient for user experience.
+  }, []);
+
   // Helper to append streamed text to messages
   const updateStreamedMessage = (role: 'user' | 'assistant', text: string, isNewTurn: boolean) => {
     setMessages(prev => {
@@ -289,9 +302,7 @@ export const useLuna = () => {
              }
              
              if (serverContent?.interrupted) {
-               activeSourcesRef.current.forEach(s => s.stop());
-               activeSourcesRef.current.clear();
-               nextStartTimeRef.current = 0;
+               stopAudio();
                // Force new bubble next time AI speaks
                currentAiMessageIdRef.current = null;
              }
@@ -355,6 +366,7 @@ export const useLuna = () => {
   };
 
   const disconnectLive = () => {
+    stopAudio();
     if (processorRef.current) {
       processorRef.current.disconnect();
       processorRef.current = null;
@@ -438,10 +450,7 @@ export const useLuna = () => {
 
       const audioParts = ttsResult.candidates?.[0]?.content?.parts;
       if (audioParts && audioParts[0]?.inlineData?.data) {
-         activeSourcesRef.current.forEach(s => s.stop());
-         activeSourcesRef.current.clear();
-         nextStartTimeRef.current = 0;
-
+         stopAudio(); // Clear any existing audio before playing new one
          await playAudioBuffer(audioParts[0].inlineData.data, 24000);
       }
 
@@ -462,6 +471,7 @@ export const useLuna = () => {
     connectLive,
     disconnectLive,
     sendTextMessage,
+    stopAudio,
     toggleLanguage,
     setSystemInstruction,
     setInputMode,

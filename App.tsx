@@ -18,6 +18,7 @@ export default function App() {
     connectLive, 
     disconnectLive, 
     sendTextMessage,
+    stopAudio,
     toggleLanguage,
     setSystemInstruction,
     setInputMode,
@@ -73,6 +74,8 @@ export default function App() {
           onOpenSettings={() => setIsSettingsOpen(true)}
           inputMode={inputMode}
           setIsPushingToTalk={setIsPushingToTalk}
+          onStopAudio={stopAudio}
+          isAiSpeaking={isAiSpeaking}
         />
       </aside>
 

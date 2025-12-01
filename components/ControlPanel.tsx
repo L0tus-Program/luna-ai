@@ -1,6 +1,5 @@
-
 import React, { useState, useRef, useEffect } from 'react';
-import { Mic, MicOff, Send, MessageSquare, Settings, Languages, Hand } from 'lucide-react';
+import { Mic, MicOff, Send, MessageSquare, Settings, Languages, Hand, Square } from 'lucide-react';
 import { ConnectionState, Message, Language, InputMode } from '../types';
 import { clsx } from 'clsx';
 import { ChatMessage } from './ChatMessage';
@@ -16,6 +15,8 @@ interface ControlPanelProps {
   onOpenSettings: () => void;
   inputMode: InputMode;
   setIsPushingToTalk: (val: boolean) => void;
+  onStopAudio: () => void;
+  isAiSpeaking: boolean;
 }
 
 export const ControlPanel: React.FC<ControlPanelProps> = ({ 
@@ -28,7 +29,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onToggleLanguage,
   onOpenSettings,
   inputMode,
-  setIsPushingToTalk
+  setIsPushingToTalk,
+  onStopAudio,
+  isAiSpeaking
 }) => {
   const [inputText, setInputText] = useState('');
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -65,7 +68,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     placeholder: "Digite uma mensagem...",
     introTitle: "Olá! Eu sou a Luna.",
     introSubtitle: "Fale comigo em português!",
-    disconnect: "Desconectar"
+    disconnect: "Desconectar",
+    stopAudio: "Silenciar"
   } : {
     chatTitle: "Chat with Luna",
     startCall: "Start Voice Call",
@@ -80,7 +84,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     placeholder: "Type a message...",
     introTitle: "Hi! I am Luna.",
     introSubtitle: "Talk to me in English!",
-    disconnect: "Disconnect"
+    disconnect: "Disconnect",
+    stopAudio: "Silence"
   };
 
   // Handler for PTT
@@ -139,7 +144,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
         </div>
 
-        {/* Connection / PTT Toggle */}
+        {/* Connection / PTT Toggle / Stop Audio */}
         <div className="flex gap-2">
             {/* Main Action Button */}
             <button
@@ -170,7 +175,22 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             )}
             </button>
 
-            {/* Small Disconnect Button for PTT mode */}
+            {/* Stop Audio Button (Silence) */}
+            <button 
+                onClick={onStopAudio}
+                className={clsx(
+                    "px-3 rounded-xl border transition-all flex items-center justify-center",
+                    isAiSpeaking 
+                        ? "bg-amber-500/20 text-amber-400 border-amber-500/50 hover:bg-amber-500/30" 
+                        : "bg-slate-800 text-slate-500 border-slate-700 opacity-50 cursor-not-allowed"
+                )}
+                disabled={!isAiSpeaking}
+                title={t.stopAudio}
+            >
+                <Square size={16} fill="currentColor" />
+            </button>
+
+            {/* Small Disconnect Button for PTT mode (Only visible in PTT) */}
             {isConnected && inputMode === 'push-to-talk' && (
                 <button 
                     onClick={onDisconnect}
