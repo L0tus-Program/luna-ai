@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Mic, MessageSquare, Timer, CheckSquare, Globe, Image as ImageIcon, Sparkles, HelpCircle, VolumeX } from 'lucide-react';
+import { X, Mic, MessageSquare, Timer, CheckSquare, Globe, Image as ImageIcon, Sparkles, HelpCircle, VolumeX, Monitor, FileText } from 'lucide-react';
 import { Language } from '../types';
 import { clsx } from 'clsx';
 
@@ -63,6 +63,15 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, language 
           "Fale naturalmente: 'Tenho que ir ao médico', 'Lembre de comprar pão'.",
           "Ela adicionará à lista na aba 'Foco' automaticamente."
         ]
+      },
+      {
+        icon: <FileText className="text-cyan-400" />,
+        title: "Notas & Reuniões",
+        desc: "Na aba 'Notas', use a Luna como escriba:",
+        bullets: [
+          "Botão Monitor: Compartilhe o áudio do sistema (Desktop) para ela ouvir vídeos/reuniões.",
+          "Botão Escriba (Mic Rosa): Ela para de falar e começa a transcrever/resumir o que ouve em tópicos."
+        ]
       }
     ]
   } : {
@@ -115,6 +124,15 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, language 
         bullets: [
           "Speak naturally: 'I need to go to the doctor', 'Remind me to buy bread'.",
           "She will automatically add it to the list in the 'Focus' tab."
+        ]
+      },
+      {
+        icon: <FileText className="text-cyan-400" />,
+        title: "Notes & Meetings",
+        desc: "In the 'Notes' tab, use Luna as a scribe:",
+        bullets: [
+          "Monitor Button: Share system audio (Desktop) so she can hear videos/meetings.",
+          "Scribe Button (Pink Mic): She stops speaking and starts transcribing/summarizing inputs into bullet points."
         ]
       }
     ]

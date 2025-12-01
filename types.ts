@@ -29,6 +29,12 @@ export interface Message {
   hidden?: boolean; // If true, not rendered in UI but sent to LLM context
 }
 
+export interface Note {
+  id: string;
+  text: string;
+  timestamp: number;
+}
+
 export interface AudioVisualizerState {
   volume: number; // 0 to 100
   isActive: boolean;

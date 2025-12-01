@@ -1,9 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Mic, MicOff, Send, MessageSquare, Settings, Languages, Hand, Square, Image as ImageIcon, X, UploadCloud, Timer, MessagesSquare, Loader2, Trash2 } from 'lucide-react';
-import { ConnectionState, Message, Language, InputMode, Task, TimerMode } from '../types';
+import { Mic, MicOff, Send, MessageSquare, Settings, Languages, Hand, Square, Image as ImageIcon, X, UploadCloud, Timer, MessagesSquare, Loader2, Trash2, FileText } from 'lucide-react';
+import { ConnectionState, Message, Language, InputMode, Task, TimerMode, Note } from '../types';
 import { clsx } from 'clsx';
 import { ChatMessage } from './ChatMessage';
 import { FocusPanel } from './FocusPanel';
+import { NotesPanel } from './NotesPanel';
 
 interface ControlPanelProps {
   connectionState: ConnectionState;
@@ -18,8 +19,8 @@ interface ControlPanelProps {
   setIsPushingToTalk: (val: boolean) => void;
   onStopAudio: () => void;
   isAiSpeaking: boolean;
-  isProcessing?: boolean; // New prop for loading state
-  onClearHistory: () => void; // New prop for clearing history
+  isProcessing?: boolean; 
+  onClearHistory: () => void;
   // Focus Panel Props
   timerMode: TimerMode;
   timeLeft: number;
@@ -35,6 +36,13 @@ interface ControlPanelProps {
   onAddTask: (text: string) => void;
   onToggleTask: (id: string) => void;
   onDeleteTask: (id: string) => void;
+  // Notes Props
+  notes: Note[];
+  isNoteTaking: boolean;
+  onToggleNoteTaking: () => void;
+  onToggleDesktopAudio: () => void;
+  onDeleteNote: (id: string) => void;
+  isDesktopActive: boolean;
 }
 
 export const ControlPanel: React.FC<ControlPanelProps> = ({ 
@@ -64,9 +72,15 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   tasks,
   onAddTask,
   onToggleTask,
-  onDeleteTask
+  onDeleteTask,
+  notes,
+  isNoteTaking,
+  onToggleNoteTaking,
+  onToggleDesktopAudio,
+  onDeleteNote,
+  isDesktopActive
 }) => {
-  const [activeTab, setActiveTab] = useState<'chat' | 'focus'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'focus' | 'notes'>('chat');
   const [inputText, setInputText] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -90,10 +104,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     }
   };
 
-  // Helper to process file reading
   const handleImageFile = (file: File) => {
     if (!file.type.startsWith('image/')) return;
-    
     const reader = new FileReader();
     reader.onloadend = () => {
       setSelectedImage(reader.result as string);
@@ -103,12 +115,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      handleImageFile(file);
-    }
+    if (file) handleImageFile(file);
   };
 
-  // Paste Handler (Ctrl+V)
   const handlePaste = (e: React.ClipboardEvent) => {
     const items = e.clipboardData.items;
     for (let i = 0; i < items.length; i++) {
@@ -122,7 +131,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     }
   };
 
-  // Drag and Drop Handlers
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(true);
@@ -137,9 +145,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     e.preventDefault();
     setIsDragging(false);
     const file = e.dataTransfer.files?.[0];
-    if (file) {
-      handleImageFile(file);
-    }
+    if (file) handleImageFile(file);
   };
 
   const triggerFileInput = () => {
@@ -161,20 +167,15 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     stopCall: "Parar",
     holdSpeak: "Segure",
     listening: "Ouvindo",
-    modeLabel: "Modo:",
-    autoMode: "Auto",
-    pttMode: "PTT",
-    you: "Você",
-    luna: "Luna",
     placeholder: isProcessing ? "Luna está pensando..." : "Digite ou cole uma imagem...",
     introTitle: "Olá! Eu sou a Luna.",
     introSubtitle: "Fale comigo em português!",
-    disconnect: "Desconectar",
     stopAudio: "Silenciar",
     imageTip: "Imagem anexada",
     dropHere: "Solte a imagem aqui!",
     tabChat: "Chat",
     tabFocus: "Foco",
+    tabNotes: "Notas",
     clearChat: "Limpar Conversa"
   } : {
     chatTitle: "Luna",
@@ -182,24 +183,18 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     stopCall: "Stop",
     holdSpeak: "Hold",
     listening: "Listening",
-    modeLabel: "Mode:",
-    autoMode: "Auto",
-    pttMode: "PTT",
-    you: "You",
-    luna: "Luna",
     placeholder: isProcessing ? "Luna is thinking..." : "Type or paste an image...",
     introTitle: "Hi! I am Luna.",
     introSubtitle: "Talk to me in English!",
-    disconnect: "Disconnect",
     stopAudio: "Silence",
     imageTip: "Image attached",
     dropHere: "Drop image here!",
     tabChat: "Chat",
     tabFocus: "Focus",
+    tabNotes: "Notes",
     clearChat: "Clear Chat"
   };
 
-  // Handler for PTT
   const handleMouseDown = () => {
     if (isConnected && inputMode === 'push-to-talk') {
         setIsPushingToTalk(true);
@@ -233,7 +228,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         onDrop={handleDrop}
     >
       
-      {/* Drag Overlay */}
       {isDragging && (
           <div className="absolute inset-0 z-50 bg-slate-900/90 flex flex-col items-center justify-center pointer-events-none animate-fade-in border-2 border-dashed border-pink-500 m-2 rounded-xl">
              <UploadCloud size={48} className="text-pink-500 mb-4 animate-bounce" />
@@ -244,7 +238,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       {/* Header */}
       <div className="flex-none p-3 border-b border-slate-700/50 flex flex-col gap-3 bg-slate-900/50">
         
-        {/* Top Row: Title + Settings */}
         <div className="flex items-center justify-between">
             <h2 className="font-display font-bold text-lg text-pink-400 flex items-center gap-2">
                <MessageSquare size={18} /> {t.chatTitle}
@@ -252,6 +245,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             
             <div className="flex items-center gap-1">
                  <button
+                    type="button"
                     onClick={onClearHistory}
                     title={t.clearChat}
                     className="p-2 text-slate-400 hover:text-red-400 hover:bg-slate-800 rounded-full transition-colors"
@@ -261,7 +255,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 <div className="w-px h-4 bg-slate-700 mx-1"></div>
                 <button
                     onClick={onToggleLanguage}
-                    title="Switch Language"
                     className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-full transition-colors flex items-center gap-1 text-xs font-bold"
                 >
                     <Languages size={16} />
@@ -269,7 +262,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 </button>
                 <button
                     onClick={onOpenSettings}
-                    title="Settings"
                     className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-full transition-colors"
                 >
                     <Settings size={18} />
@@ -277,7 +269,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
         </div>
 
-        {/* Connection Controls */}
         <div className="flex gap-2">
             <button
             onMouseDown={handleMouseDown}
@@ -342,13 +333,23 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             >
                 <Timer size={14} /> {t.tabFocus}
             </button>
+            <button
+                onClick={() => setActiveTab('notes')}
+                className={clsx(
+                    "flex-1 py-1.5 text-xs font-medium rounded-md flex items-center justify-center gap-2 transition-all",
+                    activeTab === 'notes' 
+                        ? "bg-blue-600/80 text-white shadow" 
+                        : "text-slate-400 hover:text-slate-200"
+                )}
+            >
+                <FileText size={14} /> {t.tabNotes}
+            </button>
         </div>
       </div>
 
       {/* Content Area */}
       {activeTab === 'chat' ? (
         <>
-          {/* Messages Area */}
           <div className="flex-1 overflow-y-auto min-h-0 p-4 space-y-4 custom-scrollbar bg-black/20">
             {messages.filter(m => !m.hidden).length === 0 && (
                 <div className="h-full flex flex-col items-center justify-center text-slate-500 text-sm text-center p-4">
@@ -362,13 +363,12 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               <ChatMessage 
                 key={msg.id} 
                 message={msg} 
-                translations={{ you: t.you, luna: t.luna }}
+                translations={{ you: "User", luna: "Luna" }} // Fallback if explicit translations needed here
               />
             ))}
             <div ref={chatEndRef} />
           </div>
 
-          {/* Image Preview Area */}
           {selectedImage && (
             <div className="flex-none px-4 pb-2 bg-slate-900/50 border-t border-slate-700/50 flex items-center gap-3 animate-fade-in">
                <div className="relative group mt-2">
@@ -384,7 +384,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
           )}
 
-          {/* Input Area */}
           <form onSubmit={handleSubmit} className="flex-none p-4 border-t border-slate-700/50 bg-slate-900/50">
             <div className="flex gap-2 items-center">
               <input 
@@ -432,8 +431,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
           </form>
         </>
-      ) : (
-        /* Focus Panel View - Now Controlled */
+      ) : activeTab === 'focus' ? (
         <FocusPanel 
           language={language}
           timerMode={timerMode}
@@ -449,6 +447,17 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           onAddTask={onAddTask}
           onToggleTask={onToggleTask}
           onDeleteTask={onDeleteTask}
+        />
+      ) : (
+        /* Notes Tab */
+        <NotesPanel 
+            language={language}
+            notes={notes}
+            isNoteTaking={isNoteTaking}
+            onToggleNoteTaking={onToggleNoteTaking}
+            onToggleDesktopAudio={onToggleDesktopAudio}
+            onDeleteNote={onDeleteNote}
+            isDesktopActive={isDesktopActive}
         />
       )}
 

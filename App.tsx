@@ -42,7 +42,14 @@ export default function App() {
     handleSwitchMode,
     // Processing State
     isProcessing,
-    clearHistory
+    clearHistory,
+    // Notes Logic
+    notes,
+    isNoteTaking,
+    toggleNoteTaking,
+    toggleDesktopAudio,
+    desktopStream,
+    manualDeleteNote
   } = useLuna();
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -162,6 +169,13 @@ export default function App() {
               onAddTask={manualAddTask}
               onToggleTask={manualToggleTask}
               onDeleteTask={manualDeleteTask}
+              // Notes Props
+              notes={notes}
+              isNoteTaking={isNoteTaking}
+              onToggleNoteTaking={toggleNoteTaking}
+              onToggleDesktopAudio={toggleDesktopAudio}
+              onDeleteNote={manualDeleteNote}
+              isDesktopActive={!!desktopStream}
             />
         </div>
       </aside>

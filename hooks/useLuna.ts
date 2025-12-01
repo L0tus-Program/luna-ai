@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { GoogleGenAI, Modality, LiveServerMessage, Type, Tool, FunctionCallingConfigMode, GenerateContentResponse } from '@google/genai';
-import { ConnectionState, Message, Language, InputMode, Task, TimerMode, GroundingMetadata } from '../types';
+import { ConnectionState, Message, Language, InputMode, Task, TimerMode, GroundingMetadata, Note } from '../types';
 import { createPcmBlob, decode, decodeAudioData } from '../utils/audio';
 
 const DEFAULT_PERSONALITY_PT = `Você é a Luna, uma companheira virtual energética, fofa e meio atrapalhada que acompanha o Felipe enquanto ele trabalha como programador.
@@ -141,8 +141,9 @@ const saveToStorage = (key: string, value: any) => {
 export const useLuna = () => {
   const [connectionState, setConnectionState] = useState<ConnectionState>(ConnectionState.DISCONNECTED);
   
-  // Persistent State: Messages
+  // Persistent State: Messages & Notes
   const [messages, setMessages] = useState<Message[]>(() => loadFromStorage('luna_messages', []));
+  const [notes, setNotes] = useState<Note[]>(() => loadFromStorage('luna_notes', []));
   
   const [volume, setVolume] = useState(0);
   const [isAiSpeaking, setIsAiSpeaking] = useState(false);
@@ -171,6 +172,7 @@ export const useLuna = () => {
 
   // Save effects
   useEffect(() => saveToStorage('luna_messages', messages), [messages]);
+  useEffect(() => saveToStorage('luna_notes', notes), [notes]);
   useEffect(() => saveToStorage('luna_language', language), [language]);
   useEffect(() => saveToStorage('luna_system_instruction', systemInstruction), [systemInstruction]);
   useEffect(() => saveToStorage('luna_input_mode', inputMode), [inputMode]);
@@ -182,6 +184,11 @@ export const useLuna = () => {
   const [isTimerActive, setIsTimerActive] = useState(false);
   const [deepFocusMode, setDeepFocusMode] = useState(false);
 
+  // SCRIBE / NOTES MODE
+  const [isNoteTaking, setIsNoteTaking] = useState(false);
+  const currentStreamedNoteRef = useRef<string>("");
+  const isNoteTakingRef = useRef(false);
+
   // PTT state
   const isPushingToTalkRef = useRef(false);
   const setIsPushingToTalk = (val: boolean) => { isPushingToTalkRef.current = val; };
@@ -191,6 +198,8 @@ export const useLuna = () => {
   const analyserRef = useRef<AnalyserNode | null>(null);
   const nextStartTimeRef = useRef<number>(0);
   const inputSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const desktopSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const mixerNodeRef = useRef<GainNode | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const outputNodeRef = useRef<GainNode | null>(null);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
@@ -207,6 +216,10 @@ export const useLuna = () => {
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+  
+  useEffect(() => {
+      isNoteTakingRef.current = isNoteTaking;
+  }, [isNoteTaking]);
 
   const sessionPromiseRef = useRef<Promise<any> | null>(null);
   const sessionRef = useRef<any | null>(null);
@@ -227,7 +240,6 @@ export const useLuna = () => {
   const toggleLanguage = () => {
     setLanguage(prev => {
       const newLang = prev === 'en' ? 'pt' : 'en';
-      // Only reset instruction if it was the default one, otherwise keep custom personality
       if (prev === 'en' && systemInstruction === DEFAULT_PERSONALITY_EN) {
         setSystemInstruction(DEFAULT_PERSONALITY_PT);
       } else if (prev === 'pt' && systemInstruction === DEFAULT_PERSONALITY_PT) {
@@ -238,6 +250,7 @@ export const useLuna = () => {
   };
 
   const clearHistory = () => {
+    stopAudio();
     if (window.confirm(language === 'pt' ? 'Tem certeza que deseja apagar todo o histórico de conversa?' : 'Are you sure you want to clear the conversation history?')) {
         setMessages([]);
         localStorage.removeItem('luna_messages');
@@ -266,6 +279,51 @@ export const useLuna = () => {
       audioContextRef.current.resume();
     }
   }, []);
+
+  const toggleDesktopAudio = async () => {
+      if (desktopSourceRef.current) {
+          // Stop sharing
+          desktopSourceRef.current.disconnect();
+          desktopSourceRef.current.mediaStream.getTracks().forEach(t => t.stop());
+          desktopSourceRef.current = null;
+          return;
+      }
+
+      try {
+          ensureAudioContext();
+          // Ask for system audio (Desktop)
+          const stream = await navigator.mediaDevices.getDisplayMedia({ 
+              video: { width: 1, height: 1 }, // Minimal video requirement by browser
+              audio: true 
+          });
+
+          // Check if user actually shared audio
+          if (stream.getAudioTracks().length === 0) {
+              alert(language === 'pt' ? "Você não compartilhou o áudio do sistema!" : "You didn't share system audio!");
+              stream.getTracks().forEach(t => t.stop());
+              return;
+          }
+
+          const ctx = audioContextRef.current!;
+          const source = ctx.createMediaStreamSource(stream);
+          
+          // Connect to mixer if it exists, or waiting for connectLive to create it
+          if (mixerNodeRef.current) {
+              source.connect(mixerNodeRef.current);
+          }
+          
+          desktopSourceRef.current = source;
+          
+          // Handle stream end (user clicked "Stop Sharing" in browser UI)
+          stream.getVideoTracks()[0].onended = () => {
+              source.disconnect();
+              desktopSourceRef.current = null;
+          };
+
+      } catch (e) {
+          console.error("Error getting display media", e);
+      }
+  };
 
   const updateVolume = () => {
     if (analyserRef.current) {
@@ -470,9 +528,48 @@ export const useLuna = () => {
   const manualDeleteTask = (id: string) => {
     setTasks(prev => prev.filter(t => t.id !== id));
   };
+  const manualDeleteNote = (id: string) => {
+      setNotes(prev => prev.filter(n => n.id !== id));
+  };
+
+  // --- NOTES LOGIC ---
+  const toggleNoteTaking = () => {
+    const newState = !isNoteTaking;
+    setIsNoteTaking(newState);
+    
+    if (newState) {
+       // Start Note
+       currentStreamedNoteRef.current = "";
+       // Send Prompt to AI
+       const prompt = language === 'pt' 
+         ? "[SYSTEM: ENTER SCRIBE MODE. DO NOT CHAT. DO NOT RESPOND WITH AUDIO. Listen to the input and output ONLY a structured summary/bullet points of what is being discussed.]"
+         : "[SYSTEM: ENTER SCRIBE MODE. DO NOT CHAT. DO NOT RESPOND WITH AUDIO. Listen to the input and output ONLY a structured summary/bullet points of what is being discussed.]";
+       triggerResponse(prompt);
+       // Create temp note
+       const newNote: Note = { id: Date.now().toString(), text: "", timestamp: Date.now() };
+       setNotes(prev => [newNote, ...prev]);
+    } else {
+       // Stop Note
+       const prompt = language === 'pt' 
+         ? "[SYSTEM: EXIT SCRIBE MODE. Return to normal chat persona.]"
+         : "[SYSTEM: EXIT SCRIBE MODE. Return to normal chat persona.]";
+       triggerResponse(prompt);
+    }
+  };
 
   // --- CHAT LOGIC ---
   const updateStreamedMessage = (role: 'user' | 'assistant', text: string) => {
+    // If in Note Taking mode, divert assistant text to notes
+    if (role === 'assistant' && isNoteTakingRef.current) {
+        setNotes(prev => {
+            if (prev.length === 0) return prev;
+            const updated = [...prev];
+            updated[0] = { ...updated[0], text: updated[0].text + text };
+            return updated;
+        });
+        return;
+    }
+
     setMessages(prev => {
       const lastMsg = prev[prev.length - 1];
       if (lastMsg && lastMsg.role === role && !lastMsg.groundingMetadata) {
@@ -495,15 +592,32 @@ export const useLuna = () => {
       const ai = new GoogleGenAI({ apiKey });
       aiRef.current = ai;
 
+      // Audio Pipeline: Mic -> Mixer -> Processor
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!audioContextRef.current) return;
-      const inputCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
-      const source = inputCtx.createMediaStreamSource(stream);
-      const processor = inputCtx.createScriptProcessor(2048, 1, 1);
-      inputSourceRef.current = source;
+      
+      const ctx = audioContextRef.current;
+      const micSource = ctx.createMediaStreamSource(stream);
+      inputSourceRef.current = micSource;
+      
+      // Create Mixer (Gain Node)
+      const mixer = ctx.createGain();
+      mixerNodeRef.current = mixer;
+      
+      // Connect Mic to Mixer
+      micSource.connect(mixer);
+      
+      // If desktop stream exists, connect it too
+      if (desktopSourceRef.current) {
+          desktopSourceRef.current.connect(mixer);
+      }
+      
+      const processor = ctx.createScriptProcessor(2048, 1, 1);
       processorRef.current = processor;
-      source.connect(processor);
-      processor.connect(inputCtx.destination);
+      
+      // Connect Mixer -> Processor -> Dest
+      mixer.connect(processor);
+      processor.connect(ctx.destination);
 
       const sessionPromise = ai.live.connect({
         model: LIVE_MODEL,
@@ -534,7 +648,10 @@ export const useLuna = () => {
              }
 
              const base64Audio = serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
-             if (base64Audio) await playAudioBuffer(base64Audio, 24000);
+             // Suppress Audio if Note Taking
+             if (base64Audio && !isNoteTakingRef.current) {
+                 await playAudioBuffer(base64Audio, 24000);
+             }
 
              if (serverContent?.inputTranscription?.text) updateStreamedMessage('user', serverContent.inputTranscription.text);
              if (serverContent?.outputTranscription?.text) updateStreamedMessage('assistant', serverContent.outputTranscription.text);
@@ -563,7 +680,10 @@ export const useLuna = () => {
         const { inputMode, noiseThreshold } = audioConfigRef.current;
         const isPTT = inputMode === 'push-to-talk';
         const shouldSend = isPTT ? isPushingToTalkRef.current : currentVol > noiseThreshold;
-        const dataToSend = shouldSend ? inputData : new Float32Array(inputData.length).fill(0);
+        // Always send if NoteTaking (we want continuous stream) or if talking
+        const actuallySend = isNoteTakingRef.current ? true : shouldSend;
+        
+        const dataToSend = actuallySend ? inputData : new Float32Array(inputData.length).fill(0);
         sessionPromise.then(session => session.sendRealtimeInput({ media: createPcmBlob(dataToSend) }));
       };
     } catch (e) {
@@ -574,8 +694,10 @@ export const useLuna = () => {
 
   const disconnectLive = () => {
     stopAudio();
+    setIsNoteTaking(false);
     if (processorRef.current) { processorRef.current.disconnect(); processorRef.current = null; }
     if (inputSourceRef.current) { inputSourceRef.current.disconnect(); inputSourceRef.current = null; }
+    if (desktopSourceRef.current) { desktopSourceRef.current.disconnect(); desktopSourceRef.current = null; }
     if (sessionPromiseRef.current) { sessionPromiseRef.current.then((session: any) => { if(session.close) session.close(); }); }
     setConnectionState(ConnectionState.DISCONNECTED);
     sessionRef.current = null;
@@ -605,7 +727,6 @@ export const useLuna = () => {
       const generateResponse = async (history: any[], currentParts: any[]) => {
         const contents = [...history, { role: 'user', parts: currentParts }];
         
-        // Simple Context Hinting
         const isTaskRequest = /add|adicionar|list|lista|delete|remover|search|buscar/i.test(text);
         if (isTaskRequest) {
            currentParts.push({ text: "\n[SYSTEM: You MUST use a tool for this request. Do not simulate it.]" });
@@ -652,7 +773,6 @@ export const useLuna = () => {
         return result;
       };
 
-      // USE FULL HISTORY FROM STATE (which loads from localStorage)
       const history = messagesRef.current.filter(m => !m.hidden).map(msg => ({
         role: msg.role === 'user' ? 'user' : 'model',
         parts: [{ text: msg.text + (msg.image ? " [Image Attached]" : "") }] 
@@ -705,6 +825,8 @@ export const useLuna = () => {
     setSystemInstruction, setInputMode, setNoiseThreshold, setIsPushingToTalk, triggerResponse,
     timerMode, timeLeft, isTimerActive, deepFocusMode, setDeepFocusMode,
     handleStartTimer, handleStopTimer, handleSwitchMode, handleResetTimer,
-    isProcessing, clearHistory 
+    isProcessing, clearHistory,
+    // Notes
+    notes, isNoteTaking, toggleNoteTaking, toggleDesktopAudio, desktopStream: desktopSourceRef.current, manualDeleteNote
   };
 };

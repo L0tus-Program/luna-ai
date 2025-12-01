@@ -11,7 +11,12 @@ interface ChatMessageProps {
   };
 }
 
-const CodeBlock = ({ language, code }: { language: string; code: string }) => {
+interface CodeBlockProps {
+  language: string;
+  code: string;
+}
+
+const CodeBlock: React.FC<CodeBlockProps> = ({ language, code }) => {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = () => {
@@ -112,7 +117,13 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, translations 
     // Regex to split by code blocks: ```language\ncode```
     const regex = /```(\w+)?\n([\s\S]*?)```/g;
     
-    const parts = [];
+    interface Part {
+      type: 'text' | 'code';
+      content: string;
+      language?: string;
+    }
+    const parts: Part[] = [];
+    
     let lastIndex = 0;
     let match;
 
@@ -129,7 +140,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, translations 
 
     return parts.map((part, index) => {
       if (part.type === 'code') {
-        return <CodeBlock key={index} language={part.language} code={part.content} />;
+        return <CodeBlock key={index} language={part.language || ''} code={part.content} />;
       }
       return (
         <p key={index} className="whitespace-pre-wrap mb-1 last:mb-0">
