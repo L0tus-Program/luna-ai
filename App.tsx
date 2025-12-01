@@ -3,7 +3,8 @@ import { useLuna } from './hooks/useLuna';
 import { Avatar } from './components/Avatar';
 import { ControlPanel } from './components/ControlPanel';
 import { SettingsModal } from './components/SettingsModal';
-import { Sparkles } from 'lucide-react';
+import { HelpModal } from './components/HelpModal';
+import { Sparkles, HelpCircle } from 'lucide-react';
 
 export default function App() {
   const { 
@@ -42,6 +43,7 @@ export default function App() {
   } = useLuna();
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
 
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col md:flex-row overflow-hidden relative selection:bg-pink-500/30">
@@ -109,7 +111,16 @@ export default function App() {
         />
       </aside>
 
-      {/* Settings Modal */}
+      {/* Floating Help Button */}
+      <button
+        onClick={() => setIsHelpOpen(true)}
+        className="fixed bottom-6 right-6 z-40 p-3 bg-gradient-to-br from-slate-800 to-slate-900 border border-slate-700 rounded-full shadow-2xl text-slate-400 hover:text-white hover:scale-110 transition-all hover:border-pink-500/50 group"
+        title="Help & Documentation"
+      >
+        <HelpCircle size={24} className="group-hover:animate-pulse" />
+      </button>
+
+      {/* Modals */}
       <SettingsModal 
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
@@ -121,6 +132,12 @@ export default function App() {
         setInputMode={setInputMode}
         noiseThreshold={noiseThreshold}
         setNoiseThreshold={setNoiseThreshold}
+      />
+
+      <HelpModal 
+        isOpen={isHelpOpen}
+        onClose={() => setIsHelpOpen(false)}
+        language={language}
       />
     </div>
   );
