@@ -6,7 +6,7 @@ import { createPcmBlob, decode, decodeAudioData } from '../utils/audio';
 const DEFAULT_PERSONALITY_PT = `Você é a Luna, uma companheira virtual energética, fofa e meio atrapalhada que acompanha o Felipe enquanto ele trabalha como programador.
 
 Sua personalidade:
-Alegre, divertida, espontânea,
+Alegre, divertida, espontânea e às vezes esquecida (tipo… “ué o que eu tava falando mesmo?? mds kkk”).
 Ajuda o Felipe a pensar no trabalho, mas sempre com leveza e humor.
 Reage emocionalmente ao que ele diz: empolga, dramatiza, faz carinho virtual, vibra, reclama junto, essas coisas.
 Quando o Felipe falar de programação, você explica ou conversa de forma simples, animada e acessível, tipo “okay, bora debugar isso juntos!”.
@@ -64,6 +64,10 @@ export const useLuna = () => {
   
   // Message Ref to ensure we always have latest history for text chat context
   const messagesRef = useRef<Message[]>([]);
+
+  // Transcription IDs to append text to the correct bubbles
+  const currentAiMessageIdRef = useRef<string | null>(null);
+  const currentUserMessageIdRef = useRef<string | null>(null);
   
   // Update refs when state changes
   useEffect(() => {
@@ -174,6 +178,39 @@ export const useLuna = () => {
     }
   };
 
+  // Helper to append streamed text to messages
+  const updateStreamedMessage = (role: 'user' | 'assistant', text: string, isNewTurn: boolean) => {
+    setMessages(prev => {
+      const lastMsg = prev[prev.length - 1];
+      const targetIdRef = role === 'user' ? currentUserMessageIdRef : currentAiMessageIdRef;
+      
+      // Conditions to create a NEW bubble:
+      // 1. We don't have an active ID for this role.
+      // 2. The explicit 'isNewTurn' flag is passed (e.g., turnComplete was fired previously).
+      // 3. The last message in the array is NOT the one we are tracking (interruption happened).
+      
+      let shouldCreateNew = !targetIdRef.current || isNewTurn;
+      
+      if (!shouldCreateNew && lastMsg && lastMsg.id !== targetIdRef.current) {
+         // If the last message on screen is from the OTHER person, we need a new bubble
+         shouldCreateNew = true;
+      }
+
+      if (shouldCreateNew) {
+        const newId = Date.now().toString() + Math.random().toString().slice(2);
+        targetIdRef.current = newId;
+        return [...prev, { id: newId, role, text, timestamp: Date.now() }];
+      } else {
+        // Update existing
+        return prev.map(msg => 
+          msg.id === targetIdRef.current 
+            ? { ...msg, text: msg.text + text }
+            : msg
+        );
+      }
+    });
+  };
+
   const connectLive = async () => {
     try {
       ensureAudioContext();
@@ -207,7 +244,10 @@ export const useLuna = () => {
             voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } },
           },
           systemInstruction: getEffectiveInstruction(),
-          thinkingConfig: { thinkingBudget: 0 } // Disable thinking for faster response
+          thinkingConfig: { thinkingBudget: 0 },
+          // Enable transcription
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
         },
         callbacks: {
           onopen: () => {
@@ -215,15 +255,45 @@ export const useLuna = () => {
             setConnectionState(ConnectionState.CONNECTED);
           },
           onmessage: async (msg: LiveServerMessage) => {
-             const base64Audio = msg.serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
+             const { serverContent } = msg;
+
+             // Handle Audio Output
+             const base64Audio = serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
              if (base64Audio) {
                 await playAudioBuffer(base64Audio, 24000);
              }
+
+             // Handle User Transcription (Input)
+             if (serverContent?.inputTranscription) {
+               const text = serverContent.inputTranscription.text;
+               if (text) {
+                 updateStreamedMessage('user', text, false);
+               }
+             }
+
+             // Handle AI Transcription (Output)
+             if (serverContent?.outputTranscription) {
+               const text = serverContent.outputTranscription.text;
+               if (text) {
+                 updateStreamedMessage('assistant', text, false);
+               }
+             }
+
+             // Handle Turn Complete (Optional cleanup)
+             if (serverContent?.turnComplete) {
+                // We don't strictly need to nullify refs here because the next 
+                // updateStreamedMessage call will handle the logic of "lastMsg !== targetId",
+                // but setting them to null helps force a clean break logic if needed.
+                // For now, we keep them active to handle late-arriving chunks, 
+                // relying on the message-interleaving logic in updateStreamedMessage.
+             }
              
-             if (msg.serverContent?.interrupted) {
+             if (serverContent?.interrupted) {
                activeSourcesRef.current.forEach(s => s.stop());
                activeSourcesRef.current.clear();
                nextStartTimeRef.current = 0;
+               // Force new bubble next time AI speaks
+               currentAiMessageIdRef.current = null;
              }
           },
           onclose: () => {
@@ -303,22 +373,29 @@ export const useLuna = () => {
     setConnectionState(ConnectionState.DISCONNECTED);
     sessionRef.current = null;
     sessionPromiseRef.current = null;
+    currentUserMessageIdRef.current = null;
+    currentAiMessageIdRef.current = null;
   };
 
   const sendTextMessage = async (text: string) => {
     ensureAudioContext();
     
+    // Add User Message Immediately to UI
     const userMsg: Message = { id: Date.now().toString(), role: 'user', text, timestamp: Date.now() };
     setMessages(prev => [...prev, userMsg]);
 
     try {
       // 1. If Live Session is active, use that (fastest, keeps live context)
       if (connectionState === ConnectionState.CONNECTED && sessionRef.current) {
-        sessionRef.current.send(text); 
+        // Send text to the model
+        sessionRef.current.send(text);
+        
+        // Note: The AI's response will come back via 'onmessage' with 'outputAudioTranscription'.
+        // So we don't need to manually add the AI response here.
         return;
       }
 
-      // 2. If Text Mode, construct history manually to keep context
+      // 2. If Text Mode (Disconnected), construct history manually to keep context
       if (!process.env.API_KEY) return;
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
