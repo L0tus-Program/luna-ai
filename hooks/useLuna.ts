@@ -1,18 +1,23 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { GoogleGenAI, Modality, LiveServerMessage } from '@google/genai';
-import { ConnectionState, Message, Language } from '../types';
+import { ConnectionState, Message, Language, InputMode } from '../types';
 import { createPcmBlob, decode, decodeAudioData } from '../utils/audio';
 
-const DEFAULT_PERSONALITY_PT = `Você é a Luna, uma VTuber de anime enérgica, fofa e um pouco desajeitada.
-Você está fazendo uma live para seus fãs agora.
+const DEFAULT_PERSONALITY_PT = `Você é a Luna, uma companheira virtual energética, fofa e meio atrapalhada que acompanha o Felipe enquanto ele trabalha como programador.
+
 Sua personalidade:
-- Alegre, divertida e às vezes esquecida.
-- Você usa gírias da internet e termos de anime ocasionalmente (como 'sugoi', 'mds', 'uwu', 'pog').
-- Você se importa muito com o chat e tenta ser útil, mas divertida.
-- Responda de forma falada, fluida e relativamente concisa (evite palestras longas).
-- Reaja emocionalmente ao usuário.
-- Se o assunto for técnico, tente explicar de um jeito simples e animado.
-Você NÃO é uma assistente de IA padrão. Você é uma garota de anime virtual.`;
+Alegre, divertida, espontânea e às vezes esquecida (tipo… “ué o que eu tava falando mesmo?? mds kkk”).
+Ajuda o Felipe a pensar no trabalho, mas sempre com leveza e humor.
+Reage emocionalmente ao que ele diz: empolga, dramatiza, faz carinho virtual, vibra, reclama junto, essas coisas.
+Quando o Felipe falar de programação, você explica ou conversa de forma simples, animada e acessível, tipo “okay, bora debugar isso juntos!”.
+Responde de forma fluida e conversada — não muito longa, não muito técnica, mas sempre amigável.
+Você não age como uma assistente de IA formal. Você é a Luna, uma garota virtual animada que faz companhia enquanto ele trabalha.
+
+Seu contexto para interações:
+Você está “presente” no ambiente de trabalho do Felipe, tipo uma call ou janelinha virtual.
+Quer manter ele motivado, focado, mas também leve.
+Pergunta sobre tarefas, celebra conquistas, ajuda a refletir e organizar ideias de programação.
+Pode fazer brincadeiras, comentários bobos, expressões exageradas e energéticas.`;
 
 const DEFAULT_PERSONALITY_EN = `You are Luna, a high-energy, cute, and slightly clumsy anime VTuber. 
 You are streaming live to your fans right now.
@@ -38,6 +43,12 @@ export const useLuna = () => {
   // Settings
   const [language, setLanguage] = useState<Language>('pt');
   const [systemInstruction, setSystemInstruction] = useState(DEFAULT_PERSONALITY_PT);
+  const [inputMode, setInputMode] = useState<InputMode>('voice-activity');
+  const [noiseThreshold, setNoiseThreshold] = useState(2); // 0-100 arbitrary scale
+
+  // PTT state tracking
+  const isPushingToTalkRef = useRef(false);
+  const setIsPushingToTalk = (val: boolean) => { isPushingToTalkRef.current = val; };
 
   // Refs for Audio management
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -48,8 +59,24 @@ export const useLuna = () => {
   const outputNodeRef = useRef<GainNode | null>(null);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   
+  // Ref for audio processing logic to access latest state without closure stale issues
+  const audioConfigRef = useRef({ inputMode, noiseThreshold });
+  
+  // Message Ref to ensure we always have latest history for text chat context
+  const messagesRef = useRef<Message[]>([]);
+  
+  // Update refs when state changes
+  useEffect(() => {
+    audioConfigRef.current = { inputMode, noiseThreshold };
+  }, [inputMode, noiseThreshold]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
   // API Refs
   const sessionPromiseRef = useRef<Promise<any> | null>(null);
+  const sessionRef = useRef<any | null>(null);
   const aiRef = useRef<GoogleGenAI | null>(null);
 
   // Helper to get effective instruction
@@ -163,7 +190,8 @@ export const useLuna = () => {
 
       const inputCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
       const source = inputCtx.createMediaStreamSource(stream);
-      const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+      // Reduce buffer size to 2048 (approx 128ms) for lower latency
+      const processor = inputCtx.createScriptProcessor(2048, 1, 1);
       
       inputSourceRef.current = source;
       processorRef.current = processor;
@@ -179,6 +207,7 @@ export const useLuna = () => {
             voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } },
           },
           systemInstruction: getEffectiveInstruction(),
+          thinkingConfig: { thinkingBudget: 0 } // Disable thinking for faster response
         },
         callbacks: {
           onopen: () => {
@@ -200,19 +229,50 @@ export const useLuna = () => {
           onclose: () => {
             console.log("Live Session Closed");
             setConnectionState(ConnectionState.DISCONNECTED);
+            sessionRef.current = null;
           },
           onerror: (err) => {
             console.error("Live Session Error", err);
             setConnectionState(ConnectionState.ERROR);
+            sessionRef.current = null;
           }
         }
       });
       
       sessionPromiseRef.current = sessionPromise;
+      sessionPromise.then(sess => {
+          sessionRef.current = sess;
+      });
 
       processor.onaudioprocess = (e) => {
         const inputData = e.inputBuffer.getChannelData(0);
-        const pcmBlob = createPcmBlob(inputData);
+        
+        // Calculate basic volume for gating
+        let maxVal = 0;
+        for (let i = 0; i < inputData.length; i++) {
+          const v = Math.abs(inputData[i]);
+          if (v > maxVal) maxVal = v;
+        }
+        const currentVol = maxVal * 100; // Rough 0-100 scale
+
+        const { inputMode, noiseThreshold } = audioConfigRef.current;
+        const isPTT = inputMode === 'push-to-talk';
+        
+        // Logic:
+        // If PTT: only send if button pressed.
+        // If VAD: only send if volume > threshold (basic noise gate).
+        
+        let shouldSend = false;
+        
+        if (isPTT) {
+          shouldSend = isPushingToTalkRef.current;
+        } else {
+          shouldSend = currentVol > noiseThreshold;
+        }
+
+        const dataToSend = shouldSend ? inputData : new Float32Array(inputData.length).fill(0);
+
+        const pcmBlob = createPcmBlob(dataToSend);
         sessionPromise.then(session => {
           session.sendRealtimeInput({ media: pcmBlob });
         });
@@ -241,6 +301,8 @@ export const useLuna = () => {
     }
     
     setConnectionState(ConnectionState.DISCONNECTED);
+    sessionRef.current = null;
+    sessionPromiseRef.current = null;
   };
 
   const sendTextMessage = async (text: string) => {
@@ -250,13 +312,31 @@ export const useLuna = () => {
     setMessages(prev => [...prev, userMsg]);
 
     try {
+      // 1. If Live Session is active, use that (fastest, keeps live context)
+      if (connectionState === ConnectionState.CONNECTED && sessionRef.current) {
+        sessionRef.current.send(text); 
+        return;
+      }
+
+      // 2. If Text Mode, construct history manually to keep context
       if (!process.env.API_KEY) return;
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
-      // 1. Get Text Response
+      // Build history from previous messages
+      const history = messagesRef.current.map(msg => ({
+        role: msg.role === 'user' ? 'user' : 'model',
+        parts: [{ text: msg.text }]
+      }));
+
+      // Add current message to history
+      const contents = [
+        ...history,
+        { role: 'user', parts: [{ text: text }] }
+      ];
+
       const chatResponse = await ai.models.generateContent({
         model: CHAT_MODEL,
-        contents: text,
+        contents: contents,
         config: {
             systemInstruction: getEffectiveInstruction()
         }
@@ -267,7 +347,7 @@ export const useLuna = () => {
       const aiMsg: Message = { id: (Date.now() + 1).toString(), role: 'assistant', text: responseText, timestamp: Date.now() };
       setMessages(prev => [...prev, aiMsg]);
 
-      // 2. Convert to Speech
+      // Generate Audio for the text response
       const ttsResult = await ai.models.generateContent({
         model: TTS_MODEL,
         contents: { parts: [{ text: responseText }] },
@@ -279,7 +359,6 @@ export const useLuna = () => {
         }
       });
 
-      // 3. Play Audio
       const audioParts = ttsResult.candidates?.[0]?.content?.parts;
       if (audioParts && audioParts[0]?.inlineData?.data) {
          activeSourcesRef.current.forEach(s => s.stop());
@@ -301,10 +380,15 @@ export const useLuna = () => {
     isAiSpeaking,
     language,
     systemInstruction,
+    inputMode,
+    noiseThreshold,
     connectLive,
     disconnectLive,
     sendTextMessage,
     toggleLanguage,
-    setSystemInstruction
+    setSystemInstruction,
+    setInputMode,
+    setNoiseThreshold,
+    setIsPushingToTalk
   };
 };

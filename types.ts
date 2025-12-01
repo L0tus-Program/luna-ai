@@ -18,3 +18,5 @@ export interface AudioVisualizerState {
 }
 
 export type Language = 'en' | 'pt';
+
+export type InputMode = 'voice-activity' | 'push-to-talk';

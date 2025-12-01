@@ -13,11 +13,16 @@ export default function App() {
     isAiSpeaking, 
     language,
     systemInstruction,
+    inputMode,
+    noiseThreshold,
     connectLive, 
     disconnectLive, 
     sendTextMessage,
     toggleLanguage,
-    setSystemInstruction
+    setSystemInstruction,
+    setInputMode,
+    setNoiseThreshold,
+    setIsPushingToTalk
   } = useLuna();
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -66,6 +71,8 @@ export default function App() {
           language={language}
           onToggleLanguage={toggleLanguage}
           onOpenSettings={() => setIsSettingsOpen(true)}
+          inputMode={inputMode}
+          setIsPushingToTalk={setIsPushingToTalk}
         />
       </aside>
 
@@ -76,6 +83,11 @@ export default function App() {
         systemInstruction={systemInstruction}
         onSave={setSystemInstruction}
         language={language}
+        onToggleLanguage={toggleLanguage}
+        inputMode={inputMode}
+        setInputMode={setInputMode}
+        noiseThreshold={noiseThreshold}
+        setNoiseThreshold={setNoiseThreshold}
       />
     </div>
   );
