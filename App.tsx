@@ -160,10 +160,10 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Floating Help Button */}
+      {/* Floating Help Button - Moved to Left */}
       <button
         onClick={() => setIsHelpOpen(true)}
-        className="fixed bottom-6 right-6 z-40 p-3 bg-gradient-to-br from-slate-800 to-slate-900 border border-slate-700 rounded-full shadow-2xl text-slate-400 hover:text-white hover:scale-110 transition-all hover:border-pink-500/50 group"
+        className="fixed bottom-6 left-6 z-40 p-3 bg-gradient-to-br from-slate-800 to-slate-900 border border-slate-700 rounded-full shadow-2xl text-slate-400 hover:text-white hover:scale-110 transition-all hover:border-pink-500/50 group"
         title="Help & Documentation"
       >
         <HelpCircle size={24} className="group-hover:animate-pulse" />
