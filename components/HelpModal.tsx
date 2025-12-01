@@ -1,5 +1,6 @@
+
 import React from 'react';
-import { X, Mic, MessageSquare, Timer, CheckSquare, Globe, Image as ImageIcon, Sparkles, HelpCircle } from 'lucide-react';
+import { X, Mic, MessageSquare, Timer, CheckSquare, Globe, Image as ImageIcon, Sparkles, HelpCircle, VolumeX } from 'lucide-react';
 import { Language } from '../types';
 import { clsx } from 'clsx';
 
@@ -19,16 +20,21 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, language 
     sections: [
       {
         icon: <MessageSquare className="text-pink-400" />,
-        title: "Chat & Personalidade",
-        desc: "A Luna não é apenas um robô. Ela tem personalidade! Ela lembra do contexto da conversa atual. Você pode alterar como ela se comporta no menu de Engrenagem (Settings)."
+        title: "Chat & Idioma",
+        desc: "A Luna lembra do contexto da conversa. Você pode:",
+        bullets: [
+          "Trocar o idioma (PT/EN) clicando no botão de linguagem no topo.",
+          "Alterar a personalidade dela no menu de Configurações (Engrenagem)."
+        ]
       },
       {
         icon: <Mic className="text-purple-400" />,
-        title: "Modos de Voz (Live)",
-        desc: "Existem dois modos de interação por voz:",
+        title: "Controles de Voz",
+        desc: "Além de conversar, você tem controle total:",
         bullets: [
-          "Auto (VAD): A Luna ouve automaticamente quando você fala.",
-          "Push-to-Talk (PTT): Ela só ouve enquanto você segura o botão 'Segure'. Ideal para ambientes barulhentos."
+          "Auto (VAD): Ela ouve automaticamente.",
+          "Push-to-Talk (PTT): Segure para falar.",
+          "Botão Stop (Quadrado): Interrompe a fala dela imediatamente se ela estiver falando muito."
         ]
       },
       {
@@ -68,16 +74,21 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, language 
     sections: [
       {
         icon: <MessageSquare className="text-pink-400" />,
-        title: "Chat & Personality",
-        desc: "Luna is not just a bot; she has a personality! She remembers the current conversation context. You can customize how she behaves in the Settings menu."
+        title: "Chat & Language",
+        desc: "Luna remembers conversation context. You can:",
+        bullets: [
+          "Switch language (PT/EN) using the toggle at the top.",
+          "Customize her personality in the Settings menu (Gear icon)."
+        ]
       },
       {
         icon: <Mic className="text-purple-400" />,
-        title: "Voice Modes (Live)",
-        desc: "There are two voice interaction modes:",
+        title: "Voice Controls",
+        desc: "Besides talking, you have full control:",
         bullets: [
-          "Auto (VAD): Luna listens automatically when you speak.",
-          "Push-to-Talk (PTT): She only listens while you hold the 'Hold' button. Best for noisy environments."
+          "Auto (VAD): She listens automatically.",
+          "Push-to-Talk (PTT): Hold to speak.",
+          "Stop Button (Square): Immediately silences her if she is talking too much."
         ]
       },
       {

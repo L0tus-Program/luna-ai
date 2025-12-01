@@ -84,9 +84,9 @@ export const FocusPanel: React.FC<FocusPanelProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full bg-slate-900/50">
-      {/* Timer Section */}
-      <div className="p-6 flex flex-col items-center border-b border-slate-700/50 bg-gradient-to-b from-slate-800/20 to-transparent">
+    <div className="flex flex-col h-full bg-slate-900/50 overflow-hidden">
+      {/* Timer Section - Fixed Height */}
+      <div className="flex-none p-6 flex flex-col items-center border-b border-slate-700/50 bg-gradient-to-b from-slate-800/20 to-transparent">
         
         {/* Mode Switcher */}
         <div className="flex bg-slate-800 rounded-lg p-1 mb-6">
@@ -156,9 +156,9 @@ export const FocusPanel: React.FC<FocusPanelProps> = ({
         </label>
       </div>
 
-      {/* Task List Section */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        <h3 className="text-sm font-bold text-slate-400 uppercase tracking-wider flex items-center gap-2">
+      {/* Task List Header (Fixed) */}
+      <div className="flex-none px-4 pt-4 pb-2 bg-slate-900/30">
+        <h3 className="text-sm font-bold text-slate-400 uppercase tracking-wider flex items-center gap-2 mb-3">
             <CheckCircle2 size={16} /> {t.tasks}
             <span className="text-[10px] bg-slate-800 px-2 py-0.5 rounded-full">
               {tasks.filter(t => t.completed).length}/{tasks.length}
@@ -181,7 +181,10 @@ export const FocusPanel: React.FC<FocusPanelProps> = ({
             <Plus size={16} />
           </button>
         </form>
+      </div>
 
+      {/* Task List Items (Scrollable) */}
+      <div className="flex-1 overflow-y-auto min-h-0 px-4 pb-4 pt-2 custom-scrollbar">
         <div className="space-y-2">
           {tasks.map(task => (
             <div 
