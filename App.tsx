@@ -39,42 +39,45 @@ export default function App() {
     handleStartTimer,
     handleStopTimer,
     handleResetTimer,
-    handleSwitchMode
+    handleSwitchMode,
+    // Processing State
+    isProcessing
   } = useLuna();
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
 
-  // --- RESIZE LOGIC ---
+  // --- RESIZE LOGIC (Horizontal Sidebar) ---
   const [sidebarWidth, setSidebarWidth] = useState(450);
   const [isResizing, setIsResizing] = useState(false);
   const sidebarRef = useRef<HTMLDivElement>(null);
 
-  const startResizing = useCallback(() => {
+  const startResizing = useCallback((e: React.MouseEvent) => {
     setIsResizing(true);
+    e.preventDefault(); // Prevent text selection
   }, []);
 
   const stopResizing = useCallback(() => {
     setIsResizing(false);
   }, []);
 
-  const resize = useCallback((mouseMoveEvent: MouseEvent) => {
+  const resize = useCallback((e: MouseEvent) => {
     if (isResizing) {
-      // Calculate new width from the right edge of the screen
-      const newWidth = window.innerWidth - mouseMoveEvent.clientX;
-      // Limits: Min 320px, Max 800px
-      if (newWidth > 320 && newWidth < 800) {
+      // Calculate new width based on mouse position from the right edge of the screen
+      const newWidth = window.innerWidth - e.clientX;
+      // Clamp values (min 350px, max 800px)
+      if (newWidth > 350 && newWidth < 800) {
         setSidebarWidth(newWidth);
       }
     }
   }, [isResizing]);
 
   useEffect(() => {
-    window.addEventListener("mousemove", resize);
-    window.addEventListener("mouseup", stopResizing);
+    window.addEventListener('mousemove', resize);
+    window.addEventListener('mouseup', stopResizing);
     return () => {
-      window.removeEventListener("mousemove", resize);
-      window.removeEventListener("mouseup", stopResizing);
+      window.removeEventListener('mousemove', resize);
+      window.removeEventListener('mouseup', stopResizing);
     };
   }, [resize, stopResizing]);
 
@@ -107,27 +110,27 @@ export default function App() {
                 volume={volume} 
                 isSpeaking={isAiSpeaking} 
                 isConnected={connectionState === 'CONNECTED'} 
+                isProcessing={isProcessing}
              />
         </div>
       </main>
 
-      {/* Resizable Sidebar */}
+      {/* Sidebar Container */}
       <aside 
         ref={sidebarRef}
-        style={{ width: window.innerWidth >= 768 ? sidebarWidth : '100%' }}
-        className="relative z-20 w-full md:h-screen p-4 md:p-0 bg-slate-950/50 md:bg-transparent backdrop-blur-sm md:backdrop-blur-none flex flex-col justify-end md:justify-center border-t md:border-t-0 border-white/5 transition-[width] duration-0 ease-linear"
+        style={{ width: `${sidebarWidth}px` }}
+        className="relative z-20 h-screen bg-slate-950/50 md:bg-transparent backdrop-blur-sm md:backdrop-blur-none flex flex-col border-l border-white/5 shadow-2xl transition-all duration-75 ease-out"
       >
-        {/* Drag Handle (Desktop Only) */}
-        <div 
-           onMouseDown={startResizing}
-           className="hidden md:flex absolute left-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-pink-500/50 active:bg-pink-500 z-50 items-center justify-center group transition-colors"
-           title="Drag to resize"
+        {/* Drag Handle (Left side of sidebar) */}
+        <div
+            onMouseDown={startResizing}
+            className="hidden md:flex absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize items-center justify-center hover:bg-pink-500/50 transition-colors z-50 group"
         >
             <div className="h-8 w-1 rounded-full bg-slate-700 group-hover:bg-white transition-colors" />
         </div>
 
         {/* Content Container */}
-        <div className="h-full w-full md:pl-1.5 md:border-l border-slate-800">
+        <div className="h-full w-full flex flex-col p-4 md:p-0 md:pl-2">
             <ControlPanel 
               connectionState={connectionState}
               onConnect={connectLive}
@@ -141,6 +144,7 @@ export default function App() {
               setIsPushingToTalk={setIsPushingToTalk}
               onStopAudio={stopAudio}
               isAiSpeaking={isAiSpeaking}
+              isProcessing={isProcessing}
               // Focus Panel Props
               timerMode={timerMode}
               timeLeft={timeLeft}
@@ -168,11 +172,6 @@ export default function App() {
       >
         <HelpCircle size={24} className="group-hover:animate-pulse" />
       </button>
-
-      {/* Global Overlay during resizing to prevent iframe stealing events */}
-      {isResizing && (
-        <div className="fixed inset-0 z-[100] cursor-col-resize" />
-      )}
 
       {/* Modals */}
       <SettingsModal 

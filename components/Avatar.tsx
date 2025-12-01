@@ -5,9 +5,10 @@ interface AvatarProps {
   volume: number; // 0-100 (approx)
   isSpeaking: boolean;
   isConnected: boolean;
+  isProcessing?: boolean; // New prop for thinking state
 }
 
-export const Avatar: React.FC<AvatarProps> = ({ volume, isSpeaking, isConnected }) => {
+export const Avatar: React.FC<AvatarProps> = ({ volume, isSpeaking, isConnected, isProcessing }) => {
   const [blink, setBlink] = useState(false);
   
   // Blink logic: random intervals between 2s and 6s
@@ -59,6 +60,22 @@ export const Avatar: React.FC<AvatarProps> = ({ volume, isSpeaking, isConnected 
             opacity: 0.3 + (volume/200)
         }}
       />
+
+      {/* Thinking Bubble Indicator */}
+      {isProcessing && (
+        <div className="absolute top-[5%] right-[15%] z-50 animate-bounce-slight">
+           <div className="relative bg-white text-slate-900 rounded-2xl p-3 shadow-lg border-2 border-slate-200">
+              <div className="flex gap-1">
+                 <div className="w-2 h-2 bg-slate-400 rounded-full animate-bounce [animation-delay:-0.3s]"></div>
+                 <div className="w-2 h-2 bg-slate-400 rounded-full animate-bounce [animation-delay:-0.15s]"></div>
+                 <div className="w-2 h-2 bg-slate-400 rounded-full animate-bounce"></div>
+              </div>
+              {/* Little triangles for bubble tail */}
+              <div className="absolute -bottom-2 left-2 w-3 h-3 bg-white border-r-2 border-b-2 border-slate-200 transform rotate-45"></div>
+              <div className="absolute -bottom-5 left-0 w-2 h-2 bg-white rounded-full border border-slate-200"></div>
+           </div>
+        </div>
+      )}
 
       {/* SVG Character */}
       <div className="relative z-10 w-[300px] md:w-[400px] h-[300px] md:h-[400px] filter drop-shadow-2xl">
@@ -186,6 +203,9 @@ export const Avatar: React.FC<AvatarProps> = ({ volume, isSpeaking, isConnected 
         }
         .animate-bounce-slow {
           animation: bounce 3s infinite;
+        }
+        .animate-bounce-slight {
+            animation: bounce 2s infinite;
         }
       `}</style>
     </div>

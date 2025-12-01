@@ -123,6 +123,7 @@ export const useLuna = () => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [volume, setVolume] = useState(0);
   const [isAiSpeaking, setIsAiSpeaking] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false); // New Processing State
   
   // Settings
   const [language, setLanguage] = useState<Language>('pt');
@@ -274,12 +275,10 @@ export const useLuna = () => {
     const hiddenMsg: Message = { id: Date.now().toString(), role: 'user', text: prompt, timestamp: Date.now(), hidden: true };
     setMessages(prev => [...prev, hiddenMsg]);
     
-    // Trigger standard Chat flow (with TTS) but with hidden input
-    // Using a simplified call here to avoid full tool recursion for simple triggers if desired,
-    // but for consistency we can route it through sendTextMessage logic conceptually or just simple generation
-    // For simplicity of triggers (timers), simple generation is safer.
     const apiKey = getApiKey();
     if (!apiKey) return;
+    
+    // We don't block UI for triggers (timers), but technically it is processing
     const ai = new GoogleGenAI({ apiKey });
     const history = [...messagesRef.current.slice(-10), hiddenMsg].map(msg => ({ role: msg.role === 'user' ? 'user' : 'model', parts: [{ text: msg.text }] }));
     try {
@@ -550,6 +549,7 @@ export const useLuna = () => {
     ensureAudioContext();
     const userMsg: Message = { id: Date.now().toString(), role: 'user', text, timestamp: Date.now(), image: imageBase64 };
     setMessages(prev => [...prev, userMsg]);
+    setIsProcessing(true); // START PROCESSING
 
     try {
       if (connectionState === ConnectionState.CONNECTED && sessionRef.current) {
@@ -557,6 +557,9 @@ export const useLuna = () => {
         if (text.trim() && typeof sessionRef.current.send === 'function') {
             sessionRef.current.send(text);
         }
+        // In Live mode, processing state is less strictly defined by API response awaits, 
+        // but we can release it quickly since it's streaming.
+        setTimeout(() => setIsProcessing(false), 500); 
         return;
       }
 
@@ -569,14 +572,11 @@ export const useLuna = () => {
         const contents = [...history, { role: 'user', parts: currentParts }];
         
         // Simple Context Hinting to nudge model towards tools without breaking multi-turn
-        // If text contains trigger words, we append a system note to the user message
         const isTaskRequest = /add|adicionar|list|lista|delete|remover|search|buscar/i.test(text);
         if (isTaskRequest) {
            currentParts.push({ text: "\n[SYSTEM: You MUST use a tool for this request. Do not simulate it.]" });
         }
         
-        // Always give Luna the LunaTools (Tasks + searchWeb). No intent routing needed.
-        // She decides what to use.
         const result = await ai.models.generateContent({
             model: CHAT_MODEL,
             contents: contents,
@@ -643,6 +643,9 @@ export const useLuna = () => {
         groundingMetadata: metadata as any
       };
       setMessages(prev => [...prev, aiMsg]);
+      
+      // CRITICAL UPDATE: Unlock UI here, immediately after text is displayed.
+      setIsProcessing(false);
 
       const ttsResult = await ai.models.generateContent({
         model: TTS_MODEL,
@@ -659,7 +662,8 @@ export const useLuna = () => {
       }
     } catch (e) {
       console.error("Text Chat Error", e);
-    }
+      setIsProcessing(false); // Ensure lock is released on error
+    } 
   };
 
   return {
@@ -668,6 +672,7 @@ export const useLuna = () => {
     connectLive, disconnectLive, sendTextMessage, stopAudio, toggleLanguage,
     setSystemInstruction, setInputMode, setNoiseThreshold, setIsPushingToTalk, triggerResponse,
     timerMode, timeLeft, isTimerActive, deepFocusMode, setDeepFocusMode,
-    handleStartTimer, handleStopTimer, handleSwitchMode, handleResetTimer
+    handleStartTimer, handleStopTimer, handleSwitchMode, handleResetTimer,
+    isProcessing // Export state
   };
 };

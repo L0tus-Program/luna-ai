@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Mic, MicOff, Send, MessageSquare, Settings, Languages, Hand, Square, Image as ImageIcon, X, UploadCloud, Timer, MessagesSquare } from 'lucide-react';
+import { Mic, MicOff, Send, MessageSquare, Settings, Languages, Hand, Square, Image as ImageIcon, X, UploadCloud, Timer, MessagesSquare, Loader2 } from 'lucide-react';
 import { ConnectionState, Message, Language, InputMode, Task, TimerMode } from '../types';
 import { clsx } from 'clsx';
 import { ChatMessage } from './ChatMessage';
@@ -18,6 +18,7 @@ interface ControlPanelProps {
   setIsPushingToTalk: (val: boolean) => void;
   onStopAudio: () => void;
   isAiSpeaking: boolean;
+  isProcessing?: boolean; // New prop for loading state
   // Focus Panel Props
   timerMode: TimerMode;
   timeLeft: number;
@@ -48,6 +49,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   setIsPushingToTalk,
   onStopAudio,
   isAiSpeaking,
+  isProcessing = false,
   timerMode,
   timeLeft,
   isTimerActive,
@@ -79,7 +81,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (inputText.trim() || selectedImage) {
+    if ((inputText.trim() || selectedImage) && !isProcessing) {
       onSendText(inputText, selectedImage || undefined);
       setInputText('');
       setSelectedImage(null);
@@ -162,7 +164,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     pttMode: "PTT",
     you: "Você",
     luna: "Luna",
-    placeholder: "Digite ou cole uma imagem...",
+    placeholder: isProcessing ? "Luna está pensando..." : "Digite ou cole uma imagem...",
     introTitle: "Olá! Eu sou a Luna.",
     introSubtitle: "Fale comigo em português!",
     disconnect: "Desconectar",
@@ -182,7 +184,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     pttMode: "PTT",
     you: "You",
     luna: "Luna",
-    placeholder: "Type or paste an image...",
+    placeholder: isProcessing ? "Luna is thinking..." : "Type or paste an image...",
     introTitle: "Hi! I am Luna.",
     introSubtitle: "Talk to me in English!",
     disconnect: "Disconnect",
@@ -219,8 +221,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   return (
     <div 
         className={clsx(
-            "flex flex-col h-full w-full bg-slate-900/80 backdrop-blur-xl md:rounded-l-2xl shadow-2xl overflow-hidden relative transition-all",
-            isDragging ? "border-pink-500 shadow-pink-500/20" : "border-slate-700/50"
+            "flex flex-col w-full bg-slate-900/80 backdrop-blur-xl md:rounded-l-2xl shadow-2xl overflow-hidden relative transition-all border-l border-t border-b border-slate-700/50 h-full",
+            isDragging && "border-pink-500 shadow-pink-500/20"
         )}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -335,7 +337,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       {activeTab === 'chat' ? (
         <>
           {/* Messages Area */}
-          <div className="flex-1 overflow-y-auto min-h-0 p-4 space-y-4 custom-scrollbar">
+          <div className="flex-1 overflow-y-auto min-h-0 p-4 space-y-4 custom-scrollbar bg-black/20">
             {messages.filter(m => !m.hidden).length === 0 && (
                 <div className="h-full flex flex-col items-center justify-center text-slate-500 text-sm text-center p-4">
                     <p>{t.introTitle}</p>
@@ -384,11 +386,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               <button
                  type="button"
                  onClick={triggerFileInput}
+                 disabled={isProcessing}
                  className={clsx(
                      "p-3 rounded-xl transition-colors",
                      selectedImage 
                        ? "bg-purple-500/20 text-purple-400 hover:bg-purple-500/30 border border-purple-500/30" 
-                       : "bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white border border-slate-700"
+                       : "bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white border border-slate-700",
+                     isProcessing && "opacity-50 cursor-not-allowed"
                  )}
                  title="Send Image"
               >
@@ -402,14 +406,15 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   onChange={(e) => setInputText(e.target.value)}
                   onPaste={handlePaste}
                   placeholder={t.placeholder}
-                  className="w-full bg-slate-800 text-white placeholder-slate-500 rounded-xl py-3 pl-4 pr-12 focus:outline-none focus:ring-2 focus:ring-pink-500/50 transition-all border border-slate-700 hover:border-slate-600"
+                  disabled={isProcessing}
+                  className="w-full bg-slate-800 text-white placeholder-slate-500 rounded-xl py-3 pl-4 pr-12 focus:outline-none focus:ring-2 focus:ring-pink-500/50 transition-all border border-slate-700 hover:border-slate-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-800/50"
                 />
                 <button
                   type="submit"
-                  disabled={!inputText.trim() && !selectedImage}
+                  disabled={(!inputText.trim() && !selectedImage) || isProcessing}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-2 bg-pink-500 text-white rounded-lg hover:bg-pink-600 disabled:opacity-50 disabled:hover:bg-pink-500 transition-colors"
                 >
-                  <Send size={16} />
+                  {isProcessing ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
                 </button>
               </div>
             </div>
@@ -434,6 +439,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           onDeleteTask={onDeleteTask}
         />
       )}
+
     </div>
   );
-};
+}
