@@ -5,12 +5,27 @@ export enum ConnectionState {
   ERROR = 'ERROR'
 }
 
+export interface WebSource {
+  uri: string;
+  title: string;
+}
+
+export interface GroundingChunk {
+  web?: WebSource;
+}
+
+export interface GroundingMetadata {
+  webSearchQueries: string[];
+  groundingChunks: GroundingChunk[];
+}
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   timestamp: number;
   image?: string; // Base64 image string
+  groundingMetadata?: GroundingMetadata;
 }
 
 export interface AudioVisualizerState {

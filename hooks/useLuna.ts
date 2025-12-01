@@ -366,8 +366,6 @@ export const useLuna = () => {
   const sendTextMessage = async (text: string, imageBase64?: string) => {
     ensureAudioContext();
     
-    // Add User Message Immediately to UI
-    // If image exists, add it to the message object for rendering
     const userMsg: Message = { 
         id: Date.now().toString(), 
         role: 'user', 
@@ -378,26 +376,17 @@ export const useLuna = () => {
     setMessages(prev => [...prev, userMsg]);
 
     try {
-      // 1. If Live Session is active, use that (fastest, keeps live context)
+      // 1. If Live Session is active
       if (connectionState === ConnectionState.CONNECTED && sessionRef.current) {
-        
-        // If there is an image, send it as RealtimeInput FIRST
         if (imageBase64) {
-           // Strip prefix (data:image/jpeg;base64,) if present for API
            const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
            sessionRef.current.sendRealtimeInput({
-               media: {
-                   mimeType: 'image/jpeg',
-                   data: cleanBase64
-               }
+               media: { mimeType: 'image/jpeg', data: cleanBase64 }
            });
         }
-
-        // Send text to the model
         if (text.trim()) {
             sessionRef.current.send(text);
         }
-        
         return;
       }
 
@@ -405,21 +394,16 @@ export const useLuna = () => {
       if (!process.env.API_KEY) return;
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
-      // Build history
       const history = messagesRef.current.map(msg => ({
         role: msg.role === 'user' ? 'user' : 'model',
-        parts: [{ text: msg.text }] // Note: History currently ignores previous images to save tokens, can be improved
+        parts: [{ text: msg.text }] 
       }));
 
-      // Current User Content
       const currentParts: any[] = [];
       if (imageBase64) {
           const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
           currentParts.push({
-              inlineData: {
-                  mimeType: 'image/jpeg',
-                  data: cleanBase64
-              }
+              inlineData: { mimeType: 'image/jpeg', data: cleanBase64 }
           });
       }
       if (text.trim()) {
@@ -435,13 +419,21 @@ export const useLuna = () => {
         model: CHAT_MODEL,
         contents: contents,
         config: {
-            systemInstruction: getEffectiveInstruction()
+            systemInstruction: getEffectiveInstruction(),
+            tools: [{ googleSearch: {} }],
         }
       });
       
       const responseText = chatResponse.text || "";
+      const metadata = chatResponse.candidates?.[0]?.groundingMetadata;
       
-      const aiMsg: Message = { id: (Date.now() + 1).toString(), role: 'assistant', text: responseText, timestamp: Date.now() };
+      const aiMsg: Message = { 
+        id: (Date.now() + 1).toString(), 
+        role: 'assistant', 
+        text: responseText, 
+        timestamp: Date.now(),
+        groundingMetadata: metadata as any
+      };
       setMessages(prev => [...prev, aiMsg]);
 
       // Generate Audio for the text response

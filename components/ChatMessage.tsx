@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { clsx } from 'clsx';
-import { Copy, Check, Terminal } from 'lucide-react';
-import { Message } from '../types';
+import { Copy, Check, Terminal, Search, ExternalLink, Globe } from 'lucide-react';
+import { Message, GroundingMetadata } from '../types';
 
 interface ChatMessageProps {
   message: Message;
@@ -48,13 +48,68 @@ const CodeBlock = ({ language, code }: { language: string; code: string }) => {
   );
 };
 
+const GroundingSources = ({ metadata }: { metadata: GroundingMetadata }) => {
+  if (!metadata || !metadata.groundingChunks || metadata.groundingChunks.length === 0) return null;
+
+  // Filter chunks that have web data and deduplicate by URI
+  const uniqueSources = new Map();
+  metadata.groundingChunks.forEach(chunk => {
+    if (chunk.web) {
+      uniqueSources.set(chunk.web.uri, chunk.web);
+    }
+  });
+
+  if (uniqueSources.size === 0) return null;
+
+  return (
+    <div className="mt-3 pt-3 border-t border-white/10 flex flex-col gap-2">
+      {/* Search Queries */}
+      {metadata.webSearchQueries && metadata.webSearchQueries.length > 0 && (
+        <div className="flex flex-wrap gap-2 mb-1">
+            {metadata.webSearchQueries.map((query, idx) => (
+                <div key={idx} className="flex items-center gap-1 text-[10px] text-slate-400 bg-black/20 px-2 py-1 rounded-full">
+                    <Search size={10} />
+                    <span>"{query}"</span>
+                </div>
+            ))}
+        </div>
+      )}
+
+      {/* Source Links */}
+      <div className="grid grid-cols-1 gap-1">
+        {Array.from(uniqueSources.values()).map((source, idx) => (
+          <a 
+            key={idx}
+            href={source.uri}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-2 p-2 rounded bg-white/5 hover:bg-white/10 transition-colors group text-left"
+          >
+            <div className="min-w-[20px] h-[20px] rounded-full bg-slate-700 flex items-center justify-center text-slate-300">
+               <Globe size={12} />
+            </div>
+            <div className="flex-1 min-w-0">
+               <div className="text-xs font-medium text-pink-300 truncate group-hover:text-pink-200">
+                 {source.title}
+               </div>
+               <div className="text-[10px] text-slate-500 truncate">
+                 {source.uri}
+               </div>
+            </div>
+            <ExternalLink size={12} className="text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity" />
+          </a>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 export const ChatMessage: React.FC<ChatMessageProps> = ({ message, translations }) => {
   const isUser = message.role === 'user';
 
   // Parser logic to separate text from code blocks
   const renderContent = (text: string) => {
     // Regex to split by code blocks: ```language\ncode```
-    // Captures: 1. Language (optional), 2. Code content
     const regex = /```(\w+)?\n([\s\S]*?)```/g;
     
     const parts = [];
@@ -62,30 +117,14 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, translations 
     let match;
 
     while ((match = regex.exec(text)) !== null) {
-      // Push preceding text if exists
       if (match.index > lastIndex) {
-        parts.push({
-          type: 'text',
-          content: text.slice(lastIndex, match.index)
-        });
+        parts.push({ type: 'text', content: text.slice(lastIndex, match.index) });
       }
-
-      // Push code block
-      parts.push({
-        type: 'code',
-        language: match[1] || '',
-        content: match[2]
-      });
-
+      parts.push({ type: 'code', language: match[1] || '', content: match[2] });
       lastIndex = regex.lastIndex;
     }
-
-    // Push remaining text
     if (lastIndex < text.length) {
-      parts.push({
-        type: 'text',
-        content: text.slice(lastIndex)
-      });
+      parts.push({ type: 'text', content: text.slice(lastIndex) });
     }
 
     return parts.map((part, index) => {
@@ -108,7 +147,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, translations 
       )}
     >
       <div className={clsx(
-        "px-4 py-3 rounded-2xl text-sm shadow-md transition-all overflow-hidden",
+        "px-4 py-3 rounded-2xl text-sm shadow-md transition-all overflow-hidden w-full",
         isUser 
           ? "bg-gradient-to-br from-purple-600 to-purple-700 text-white rounded-br-none border border-purple-500/30"
           : "bg-slate-800/90 text-slate-200 rounded-bl-none border border-slate-700/50 backdrop-blur-sm"
@@ -125,6 +164,11 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, translations 
         )}
 
         {renderContent(message.text)}
+
+        {/* Render Google Search Results if present */}
+        {message.groundingMetadata && (
+            <GroundingSources metadata={message.groundingMetadata} />
+        )}
       </div>
       
       <span className="text-[10px] text-slate-500 mt-1 px-1 opacity-70">
