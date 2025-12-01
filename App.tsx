@@ -1,0 +1,82 @@
+import React, { useState } from 'react';
+import { useLuna } from './hooks/useLuna';
+import { Avatar } from './components/Avatar';
+import { ControlPanel } from './components/ControlPanel';
+import { SettingsModal } from './components/SettingsModal';
+import { Sparkles } from 'lucide-react';
+
+export default function App() {
+  const { 
+    connectionState, 
+    messages, 
+    volume, 
+    isAiSpeaking, 
+    language,
+    systemInstruction,
+    connectLive, 
+    disconnectLive, 
+    sendTextMessage,
+    toggleLanguage,
+    setSystemInstruction
+  } = useLuna();
+
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+
+  return (
+    <div className="min-h-screen bg-slate-950 flex flex-col md:flex-row overflow-hidden relative selection:bg-pink-500/30">
+      
+      {/* Background Decor */}
+      <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
+         <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-black opacity-80" />
+         <div className="absolute top-[-10%] right-[-10%] w-[500px] h-[500px] bg-purple-600/10 rounded-full blur-[100px]" />
+         <div className="absolute bottom-[-10%] left-[-10%] w-[500px] h-[500px] bg-pink-600/10 rounded-full blur-[100px]" />
+      </div>
+
+      {/* Main Content Area - Avatar */}
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center p-6 lg:p-12 min-h-[50vh]">
+        
+        {/* Branding */}
+        <div className="absolute top-6 left-6 flex items-center gap-2">
+            <div className="w-8 h-8 bg-gradient-to-br from-pink-500 to-purple-600 rounded-lg flex items-center justify-center shadow-lg shadow-purple-500/20">
+               <Sparkles size={16} className="text-white" />
+            </div>
+            <h1 className="font-display font-bold text-xl tracking-tight text-white">
+                Luna <span className="text-pink-500">Live</span>
+            </h1>
+        </div>
+
+        {/* Avatar Component */}
+        <div className="w-full max-w-2xl aspect-square max-h-[60vh] flex items-center justify-center">
+             <Avatar 
+                volume={volume} 
+                isSpeaking={isAiSpeaking} 
+                isConnected={connectionState === 'CONNECTED'} 
+             />
+        </div>
+      </main>
+
+      {/* Sidebar - Controls */}
+      <aside className="relative z-20 w-full md:w-[400px] lg:w-[450px] p-4 md:p-6 bg-slate-950/50 md:bg-transparent backdrop-blur-sm md:backdrop-blur-none flex flex-col justify-end md:justify-center border-t md:border-t-0 md:border-l border-white/5">
+        <ControlPanel 
+          connectionState={connectionState}
+          onConnect={connectLive}
+          onDisconnect={disconnectLive}
+          onSendText={sendTextMessage}
+          messages={messages}
+          language={language}
+          onToggleLanguage={toggleLanguage}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+        />
+      </aside>
+
+      {/* Settings Modal */}
+      <SettingsModal 
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        systemInstruction={systemInstruction}
+        onSave={setSystemInstruction}
+        language={language}
+      />
+    </div>
+  );
+}

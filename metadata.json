@@ -1,0 +1,7 @@
+{
+  "name": "Luna - AI VTuber",
+  "description": "An interactive AI Anime VTuber that responds to voice and text with fluid speech and personality.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
