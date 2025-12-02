@@ -684,7 +684,14 @@ export const useLuna = () => {
         const actuallySend = isNoteTakingRef.current ? true : shouldSend;
         
         const dataToSend = actuallySend ? inputData : new Float32Array(inputData.length).fill(0);
-        sessionPromise.then(session => session.sendRealtimeInput({ media: createPcmBlob(dataToSend) }));
+        
+        if (sessionRef.current) {
+            try {
+                sessionRef.current.sendRealtimeInput({ media: createPcmBlob(dataToSend) });
+            } catch (err) {
+                // Silently fail if frame drops to prevent crash loop
+            }
+        }
       };
     } catch (e) {
       console.error(e);
