@@ -373,9 +373,9 @@ export const useLuna = () => {
 
   // --- TRIGGER RESPONSE ---
   const triggerResponse = async (prompt: string) => {
-    // If in Scribe mode, do not trigger generic responses
-    if (isNoteTakingRef.current) return;
-
+    // If in Scribe mode OR listening to Desktop, we allow text/state updates but MUTE audio response.
+    // The visual response (text) is still valuable.
+    
     if (connectionState === ConnectionState.CONNECTED && sessionRef.current) {
         if (typeof sessionRef.current.send === 'function') {
             try { sessionRef.current.send(prompt); return; } catch (e) { }
@@ -398,18 +398,22 @@ export const useLuna = () => {
         const responseText = chatResponse.text || "";
         const aiMsg: Message = { id: (Date.now() + 1).toString(), role: 'assistant', text: responseText, timestamp: Date.now() };
         setMessages(prev => [...prev, aiMsg]);
-        const ttsResult = await ai.models.generateContent({
-            model: TTS_MODEL,
-            contents: { parts: [{ text: responseText }] },
-            config: {
-            responseModalities: [Modality.AUDIO],
-            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } } },
+        
+        // MUTE CHECK: Only play audio if NOT Scribing AND NOT listening to Desktop
+        if (!isNoteTakingRef.current && !desktopSourceRef.current) {
+            const ttsResult = await ai.models.generateContent({
+                model: TTS_MODEL,
+                contents: { parts: [{ text: responseText }] },
+                config: {
+                responseModalities: [Modality.AUDIO],
+                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } } },
+                }
+            });
+            const audioParts = ttsResult.candidates?.[0]?.content?.parts;
+            if (audioParts && audioParts[0]?.inlineData?.data) {
+                stopAudio(); 
+                await playAudioBuffer(audioParts[0].inlineData.data, 24000);
             }
-        });
-        const audioParts = ttsResult.candidates?.[0]?.content?.parts;
-        if (audioParts && audioParts[0]?.inlineData?.data) {
-            stopAudio(); 
-            await playAudioBuffer(audioParts[0].inlineData.data, 24000);
         }
     } catch (e) { console.error("Trigger Error", e); }
   };
@@ -783,8 +787,8 @@ export const useLuna = () => {
              }
 
              const base64Audio = serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
-             // Suppress Audio if Note Taking
-             if (base64Audio && !isNoteTakingRef.current) {
+             // Suppress Audio if Note Taking OR Desktop Active
+             if (base64Audio && !isNoteTakingRef.current && !desktopSourceRef.current) {
                  await playAudioBuffer(base64Audio, 24000);
              }
 
@@ -942,18 +946,21 @@ export const useLuna = () => {
       
       setIsProcessing(false);
 
-      const ttsResult = await ai.models.generateContent({
-        model: TTS_MODEL,
-        contents: { parts: [{ text: responseText }] },
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } } },
-        }
-      });
-      const audioParts = ttsResult.candidates?.[0]?.content?.parts;
-      if (audioParts && audioParts[0]?.inlineData?.data) {
-         stopAudio(); 
-         await playAudioBuffer(audioParts[0].inlineData.data, 24000);
+      // MUTE CHECK: Only play audio if NOT Scribing AND NOT listening to Desktop
+      if (!isNoteTakingRef.current && !desktopSourceRef.current) {
+          const ttsResult = await ai.models.generateContent({
+            model: TTS_MODEL,
+            contents: { parts: [{ text: responseText }] },
+            config: {
+              responseModalities: [Modality.AUDIO],
+              speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } } },
+            }
+          });
+          const audioParts = ttsResult.candidates?.[0]?.content?.parts;
+          if (audioParts && audioParts[0]?.inlineData?.data) {
+             stopAudio(); 
+             await playAudioBuffer(audioParts[0].inlineData.data, 24000);
+          }
       }
     } catch (e) {
       console.error("Text Chat Error", e);
