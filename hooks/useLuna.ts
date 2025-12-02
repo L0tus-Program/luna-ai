@@ -186,8 +186,10 @@ export const useLuna = () => {
 
   // SCRIBE / NOTES MODE
   const [isNoteTaking, setIsNoteTaking] = useState(false);
-  const currentStreamedNoteRef = useRef<string>("");
   const isNoteTakingRef = useRef(false);
+  const currentStreamedNoteRef = useRef<string>("");
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const activeNoteIdRef = useRef<string | null>(null);
 
   // PTT state
   const isPushingToTalkRef = useRef(false);
@@ -203,6 +205,7 @@ export const useLuna = () => {
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const outputNodeRef = useRef<GainNode | null>(null);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const destinationNodeRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   
   const audioConfigRef = useRef({ inputMode, noiseThreshold });
   const messagesRef = useRef<Message[]>([]);
@@ -216,9 +219,9 @@ export const useLuna = () => {
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
-  
+
   useEffect(() => {
-      isNoteTakingRef.current = isNoteTaking;
+    isNoteTakingRef.current = isNoteTaking;
   }, [isNoteTaking]);
 
   const sessionPromiseRef = useRef<Promise<any> | null>(null);
@@ -254,6 +257,7 @@ export const useLuna = () => {
     if (window.confirm(language === 'pt' ? 'Tem certeza que deseja apagar todo o histórico de conversa?' : 'Are you sure you want to clear the conversation history?')) {
         setMessages([]);
         localStorage.removeItem('luna_messages');
+        stopAudio();
     }
   };
 
@@ -280,20 +284,20 @@ export const useLuna = () => {
     }
   }, []);
 
-  const toggleDesktopAudio = async () => {
+  const toggleDesktopAudio = async (): Promise<boolean> => {
       if (desktopSourceRef.current) {
           // Stop sharing
           desktopSourceRef.current.disconnect();
           desktopSourceRef.current.mediaStream.getTracks().forEach(t => t.stop());
           desktopSourceRef.current = null;
-          return;
+          return false;
       }
 
       try {
           ensureAudioContext();
           // Ask for system audio (Desktop)
           const stream = await navigator.mediaDevices.getDisplayMedia({ 
-              video: { width: 1, height: 1 }, // Minimal video requirement by browser
+              video: { width: 1, height: 1 }, 
               audio: true 
           });
 
@@ -301,13 +305,13 @@ export const useLuna = () => {
           if (stream.getAudioTracks().length === 0) {
               alert(language === 'pt' ? "Você não compartilhou o áudio do sistema!" : "You didn't share system audio!");
               stream.getTracks().forEach(t => t.stop());
-              return;
+              return false;
           }
 
           const ctx = audioContextRef.current!;
           const source = ctx.createMediaStreamSource(stream);
           
-          // Connect to mixer if it exists, or waiting for connectLive to create it
+          // Connect to mixer if it exists
           if (mixerNodeRef.current) {
               source.connect(mixerNodeRef.current);
           }
@@ -319,9 +323,11 @@ export const useLuna = () => {
               source.disconnect();
               desktopSourceRef.current = null;
           };
+          return true;
 
       } catch (e) {
           console.error("Error getting display media", e);
+          return false;
       }
   };
 
@@ -367,10 +373,12 @@ export const useLuna = () => {
 
   // --- TRIGGER RESPONSE ---
   const triggerResponse = async (prompt: string) => {
+    // If in Scribe mode, do not trigger generic responses
+    if (isNoteTakingRef.current) return;
+
     if (connectionState === ConnectionState.CONNECTED && sessionRef.current) {
         if (typeof sessionRef.current.send === 'function') {
-            sessionRef.current.send(prompt);
-            return;
+            try { sessionRef.current.send(prompt); return; } catch (e) { }
         }
     }
     const hiddenMsg: Message = { id: Date.now().toString(), role: 'user', text: prompt, timestamp: Date.now(), hidden: true };
@@ -379,9 +387,7 @@ export const useLuna = () => {
     const apiKey = getApiKey();
     if (!apiKey) return;
     
-    // Using HTTP mode
     const ai = new GoogleGenAI({ apiKey });
-    // Use last 10 messages for context + hidden prompt
     const history = [...messagesRef.current.slice(-10), hiddenMsg].map(msg => ({ role: msg.role === 'user' ? 'user' : 'model', parts: [{ text: msg.text }] }));
     try {
         const chatResponse = await ai.models.generateContent({
@@ -532,43 +538,172 @@ export const useLuna = () => {
       setNotes(prev => prev.filter(n => n.id !== id));
   };
 
-  // --- NOTES LOGIC ---
-  const toggleNoteTaking = () => {
-    const newState = !isNoteTaking;
-    setIsNoteTaking(newState);
-    
-    if (newState) {
-       // Start Note
-       currentStreamedNoteRef.current = "";
-       // Send Prompt to AI
-       const prompt = language === 'pt' 
-         ? "[SYSTEM: ENTER SCRIBE MODE. DO NOT CHAT. DO NOT RESPOND WITH AUDIO. Listen to the input and output ONLY a structured summary/bullet points of what is being discussed.]"
-         : "[SYSTEM: ENTER SCRIBE MODE. DO NOT CHAT. DO NOT RESPOND WITH AUDIO. Listen to the input and output ONLY a structured summary/bullet points of what is being discussed.]";
-       triggerResponse(prompt);
-       // Create temp note
-       const newNote: Note = { id: Date.now().toString(), text: "", timestamp: Date.now() };
-       setNotes(prev => [newNote, ...prev]);
-    } else {
-       // Stop Note
-       const prompt = language === 'pt' 
-         ? "[SYSTEM: EXIT SCRIBE MODE. Return to normal chat persona.]"
-         : "[SYSTEM: EXIT SCRIBE MODE. Return to normal chat persona.]";
-       triggerResponse(prompt);
+  // --- SCRIBE LOGIC (BATCH PROCESSING) ---
+  const processScribeChunk = async (audioBlob: Blob) => {
+      const apiKey = getApiKey();
+      if (!apiKey) return;
+      const ai = new GoogleGenAI({ apiKey });
+      
+      const reader = new FileReader();
+      reader.readAsDataURL(audioBlob);
+      reader.onloadend = async () => {
+          const base64data = reader.result as string;
+          const mimeType = audioBlob.type || 'audio/webm';
+          
+          try {
+              // Ask model to append summary
+              const result = await ai.models.generateContent({
+                  model: CHAT_MODEL,
+                  contents: {
+                      parts: [
+                          { inlineData: { mimeType, data: base64data.split(',')[1] } },
+                          { text: "Transcreva e resuma brevemente o que foi dito neste trecho de áudio." }
+                      ]
+                  }
+              });
+              
+              const text = result.text || "";
+              currentStreamedNoteRef.current += "\n" + text;
+              
+              // Update Note in UI
+              if (activeNoteIdRef.current) {
+                  setNotes(prev => prev.map(n => 
+                      n.id === activeNoteIdRef.current 
+                      ? { ...n, text: currentStreamedNoteRef.current } 
+                      : n
+                  ));
+              }
+          } catch (e) {
+              console.error("Scribe Chunk Error", e);
+          }
+      };
+  };
+
+  const finalizeScribeNote = async () => {
+      const rawText = currentStreamedNoteRef.current;
+      if (!rawText.trim() || !activeNoteIdRef.current) return;
+      
+      const apiKey = getApiKey();
+      if (!apiKey) return;
+      
+      try {
+          // Format Final Note
+          const ai = new GoogleGenAI({ apiKey });
+          const response = await ai.models.generateContent({
+              model: CHAT_MODEL,
+              contents: `Analise as seguintes anotações brutas de uma sessão/reunião e formate-as de maneira profissional usando Markdown.
+              
+              Estrutura desejada:
+              # Título Sugerido (Baseado no conteúdo)
+              ## Resumo Executivo
+              ## Tópicos Principais
+              - Tópico 1
+              - Tópico 2
+              ## Ações / Próximos Passos (se houver)
+              
+              ---
+              Notas Brutas:
+              ${rawText}`
+          });
+          
+          const formattedText = response.text || rawText;
+          
+          // Final Update
+          setNotes(prev => prev.map(n => 
+              n.id === activeNoteIdRef.current 
+              ? { ...n, text: formattedText } 
+              : n
+          ));
+          
+      } catch (e) {
+          console.error("Finalize Note Error", e);
+      }
+  };
+
+  const toggleNoteTaking = async () => {
+    // STOP RECORDING
+    if (isNoteTaking) {
+        setIsNoteTaking(false);
+        if (mediaRecorderRef.current) {
+            mediaRecorderRef.current.stop(); // This triggers the last dataavailable
+            mediaRecorderRef.current = null;
+        }
+        // Small delay to ensure last chunk is processed before finalizing
+        setTimeout(() => finalizeScribeNote(), 2000);
+        return;
+    }
+
+    // START RECORDING
+    try {
+        ensureAudioContext();
+        
+        // Auto-enable desktop if not present (Best Effort)
+        if (!desktopSourceRef.current) {
+            const success = await toggleDesktopAudio();
+            if (!success) {
+                // If user cancels desktop sharing, we can still proceed with Mic only?
+                // Or abort? Let's proceed with mic only but warn.
+                console.log("Proceeding with Mic only.");
+            }
+        }
+        
+        // Setup Mixer -> Destination Stream
+        const ctx = audioContextRef.current!;
+        
+        // Ensure Mic is connected
+        if (!inputSourceRef.current) {
+             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+             const mic = ctx.createMediaStreamSource(stream);
+             inputSourceRef.current = mic;
+        }
+
+        // Create Mixer if missing
+        if (!mixerNodeRef.current) {
+            mixerNodeRef.current = ctx.createGain();
+        }
+
+        inputSourceRef.current?.connect(mixerNodeRef.current!);
+        if (desktopSourceRef.current) {
+            // Re-connect desktop to mixer if needed
+            desktopSourceRef.current.connect(mixerNodeRef.current!);
+        }
+
+        // Create Destination for Recorder
+        const dest = ctx.createMediaStreamDestination();
+        destinationNodeRef.current = dest;
+        mixerNodeRef.current!.connect(dest);
+
+        // Init Recorder
+        const recorder = new MediaRecorder(dest.stream, { mimeType: 'audio/webm' });
+        mediaRecorderRef.current = recorder;
+
+        recorder.ondataavailable = (e) => {
+            if (e.data.size > 0) {
+                processScribeChunk(e.data);
+            }
+        };
+
+        // Start Recording with 30s timeslices
+        recorder.start(30000); // 30 seconds
+
+        // Initialize Note State
+        setIsNoteTaking(true);
+        currentStreamedNoteRef.current = "";
+        const newId = Date.now().toString();
+        activeNoteIdRef.current = newId;
+        const newNote: Note = { id: newId, text: "Gravando e gerando resumo... (Atualizações a cada 30s)", timestamp: Date.now() };
+        setNotes(prev => [newNote, ...prev]);
+
+    } catch (e) {
+        console.error("Error starting scribe", e);
+        setIsNoteTaking(false);
     }
   };
 
   // --- CHAT LOGIC ---
   const updateStreamedMessage = (role: 'user' | 'assistant', text: string) => {
-    // If in Note Taking mode, divert assistant text to notes
-    if (role === 'assistant' && isNoteTakingRef.current) {
-        setNotes(prev => {
-            if (prev.length === 0) return prev;
-            const updated = [...prev];
-            updated[0] = { ...updated[0], text: updated[0].text + text };
-            return updated;
-        });
-        return;
-    }
+    // Scribe mode uses a different pipeline now, so we ignore chat updates for scribe
+    if (isNoteTakingRef.current) return; 
 
     setMessages(prev => {
       const lastMsg = prev[prev.length - 1];
@@ -601,8 +736,8 @@ export const useLuna = () => {
       inputSourceRef.current = micSource;
       
       // Create Mixer (Gain Node)
-      const mixer = ctx.createGain();
-      mixerNodeRef.current = mixer;
+      if (!mixerNodeRef.current) mixerNodeRef.current = ctx.createGain();
+      const mixer = mixerNodeRef.current;
       
       // Connect Mic to Mixer
       micSource.connect(mixer);
@@ -680,8 +815,9 @@ export const useLuna = () => {
         const { inputMode, noiseThreshold } = audioConfigRef.current;
         const isPTT = inputMode === 'push-to-talk';
         const shouldSend = isPTT ? isPushingToTalkRef.current : currentVol > noiseThreshold;
-        // Always send if NoteTaking (we want continuous stream) or if talking
-        const actuallySend = isNoteTakingRef.current ? true : shouldSend;
+        
+        // We do NOT send audio to Live API if Scribe Mode is active (Recorder handles it)
+        const actuallySend = isNoteTakingRef.current ? false : shouldSend;
         
         const dataToSend = actuallySend ? inputData : new Float32Array(inputData.length).fill(0);
         
@@ -689,7 +825,7 @@ export const useLuna = () => {
             try {
                 sessionRef.current.sendRealtimeInput({ media: createPcmBlob(dataToSend) });
             } catch (err) {
-                // Silently fail if frame drops to prevent crash loop
+                // Silently fail
             }
         }
       };
