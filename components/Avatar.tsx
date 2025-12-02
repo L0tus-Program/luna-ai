@@ -49,17 +49,10 @@ export const Avatar: React.FC<AvatarProps> = ({ volume, isSpeaking, isConnected,
 
   return (
     <div className="relative w-full h-full flex items-center justify-center">
-      {/* Background Aura / Glow */}
-      <div 
-        className={clsx(
-          "absolute w-[450px] h-[450px] rounded-full blur-3xl transition-all duration-500",
-          isConnected ? "bg-pink-500/20" : "bg-slate-700/20"
-        )}
-        style={{
-            transform: `scale(${1 + volume/150})`,
-            opacity: 0.3 + (volume/200)
-        }}
-      />
+      {/* 
+          REMOVED OLD BACKGROUND AURA DIV HERE 
+          to allow Scenery.tsx to show through 
+      */}
 
       {/* Thinking Bubble Indicator */}
       {isProcessing && (

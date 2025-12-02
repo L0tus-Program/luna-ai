@@ -2,7 +2,7 @@ import React from 'react';
 import { Monitor, Mic, StopCircle, Trash, FileText } from 'lucide-react';
 import { Note, Language } from '../types';
 import { clsx } from 'clsx';
-import ReactMarkdown from 'react-markdown'; // Ensure this is available or use simple rendering
+import ReactMarkdown from 'react-markdown';
 
 interface NotesPanelProps {
   language: Language;
@@ -96,7 +96,7 @@ export const NotesPanel: React.FC<NotesPanelProps> = ({
          
          {notes.map((note) => (
              <div key={note.id} className="bg-slate-800/80 border border-slate-700/50 rounded-xl p-4 shadow-sm group">
-                <div className="flex justify-between items-start mb-2 border-b border-slate-700/50 pb-2">
+                <div className="flex justify-between items-start mb-4 border-b border-slate-700/50 pb-2">
                     <span className="text-[10px] text-slate-500 font-mono">
                         {new Date(note.timestamp).toLocaleString()}
                     </span>
@@ -107,8 +107,22 @@ export const NotesPanel: React.FC<NotesPanelProps> = ({
                         <Trash size={12} />
                     </button>
                 </div>
-                <div className="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap font-mono">
-                   {note.text || "Generating..."}
+                
+                {/* Markdown Content */}
+                <div className="markdown-content text-sm text-slate-300 leading-relaxed">
+                   <ReactMarkdown
+                     components={{
+                        h1: ({node, ...props}) => <h1 className="text-lg font-bold text-pink-400 mb-2 mt-4 first:mt-0" {...props} />,
+                        h2: ({node, ...props}) => <h2 className="text-md font-bold text-purple-300 mb-2 mt-3" {...props} />,
+                        ul: ({node, ...props}) => <ul className="list-disc list-inside space-y-1 ml-1 mb-3 text-slate-400" {...props} />,
+                        ol: ({node, ...props}) => <ol className="list-decimal list-inside space-y-1 ml-1 mb-3 text-slate-400" {...props} />,
+                        li: ({node, ...props}) => <li className="pl-1" {...props} />,
+                        p: ({node, ...props}) => <p className="mb-2 last:mb-0" {...props} />,
+                        strong: ({node, ...props}) => <strong className="text-white font-semibold" {...props} />,
+                     }}
+                   >
+                     {note.text || "Generating..."}
+                   </ReactMarkdown>
                 </div>
              </div>
          ))}

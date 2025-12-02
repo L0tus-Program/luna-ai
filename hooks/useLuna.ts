@@ -552,30 +552,39 @@ export const useLuna = () => {
       reader.readAsDataURL(audioBlob);
       reader.onloadend = async () => {
           const base64data = reader.result as string;
+          // Ensure mimeType is supported by Gemini (audio/webm, audio/mp3, audio/wav, aac)
+          // Browser MediaRecorder usually outputs audio/webm
           const mimeType = audioBlob.type || 'audio/webm';
           
           try {
               // Ask model to append summary
+              // We use a specific configuration to force it to act as a transcriber
               const result = await ai.models.generateContent({
                   model: CHAT_MODEL,
                   contents: {
                       parts: [
                           { inlineData: { mimeType, data: base64data.split(',')[1] } },
-                          { text: "Transcreva e resuma brevemente o que foi dito neste trecho de áudio." }
+                          { text: "Transcreva o áudio. Se não houver fala clara, retorne vazio." }
                       ]
+                  },
+                  config: {
+                      systemInstruction: "Você é um sistema de transcrição (ASR). Sua função é ouvir o áudio e transcrever o texto falado. NÃO converse. NÃO diga 'não consigo ouvir'. Se o áudio for mudo ou ruído, retorne string vazia.",
+                      temperature: 0.0,
                   }
               });
               
               const text = result.text || "";
-              currentStreamedNoteRef.current += "\n" + text;
-              
-              // Update Note in UI
-              if (activeNoteIdRef.current) {
-                  setNotes(prev => prev.map(n => 
-                      n.id === activeNoteIdRef.current 
-                      ? { ...n, text: currentStreamedNoteRef.current } 
-                      : n
-                  ));
+              if (text.trim()) {
+                  currentStreamedNoteRef.current += " " + text;
+                  
+                  // Update Note in UI
+                  if (activeNoteIdRef.current) {
+                      setNotes(prev => prev.map(n => 
+                          n.id === activeNoteIdRef.current 
+                          ? { ...n, text: currentStreamedNoteRef.current } 
+                          : n
+                      ));
+                  }
               }
           } catch (e) {
               console.error("Scribe Chunk Error", e);
@@ -595,19 +604,18 @@ export const useLuna = () => {
           const ai = new GoogleGenAI({ apiKey });
           const response = await ai.models.generateContent({
               model: CHAT_MODEL,
-              contents: `Analise as seguintes anotações brutas de uma sessão/reunião e formate-as de maneira profissional usando Markdown.
+              contents: `Analise o seguinte texto transcrito de uma reunião/sessão e formate-o profissionalmente em Markdown.
               
-              Estrutura desejada:
-              # Título Sugerido (Baseado no conteúdo)
-              ## Resumo Executivo
-              ## Tópicos Principais
-              - Tópico 1
-              - Tópico 2
-              ## Ações / Próximos Passos (se houver)
-              
-              ---
-              Notas Brutas:
-              ${rawText}`
+              Texto Transcrito:
+              "${rawText}"
+
+              Formato Desejado:
+              # Título (Baseado no conteúdo)
+              ## Resumo
+              ## Pontos Chave
+              - Ponto 1
+              - Ponto 2
+              `
           });
           
           const formattedText = response.text || rawText;

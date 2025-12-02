@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useLuna } from './hooks/useLuna';
 import { Avatar } from './components/Avatar';
+import { Scenery } from './components/Scenery'; // Import Scenery
 import { ControlPanel } from './components/ControlPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
@@ -92,11 +93,15 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col md:flex-row overflow-hidden relative selection:bg-pink-500/30">
       
-      {/* Background Decor */}
-      <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-         <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-black opacity-80" />
-         <div className="absolute top-[-10%] right-[-10%] w-[500px] h-[500px] bg-purple-600/10 rounded-full blur-[100px]" />
-         <div className="absolute bottom-[-10%] left-[-10%] w-[500px] h-[500px] bg-pink-600/10 rounded-full blur-[100px]" />
+      {/* 
+          SCENERY BACKGROUND 
+          Placed here with Z-index 0 to sit behind the Avatar but above the base background 
+      */}
+      <Scenery volume={volume} isConnected={connectionState === 'CONNECTED'} />
+
+      {/* Background Decor (Fallback / Atmosphere) */}
+      <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none opacity-50">
+         <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900/0 via-slate-950/50 to-black/80" />
       </div>
 
       {/* Main Content Area - Avatar */}
@@ -107,7 +112,7 @@ export default function App() {
             <div className="w-8 h-8 bg-gradient-to-br from-pink-500 to-purple-600 rounded-lg flex items-center justify-center shadow-lg shadow-purple-500/20">
                <Sparkles size={16} className="text-white" />
             </div>
-            <h1 className="font-display font-bold text-xl tracking-tight text-white">
+            <h1 className="font-display font-bold text-xl tracking-tight text-white drop-shadow-md">
                 Luna <span className="text-pink-500">Live</span>
             </h1>
         </div>
@@ -127,7 +132,7 @@ export default function App() {
       <aside 
         ref={sidebarRef}
         style={{ width: `${sidebarWidth}px` }}
-        className="relative z-20 h-screen bg-slate-950/50 md:bg-transparent backdrop-blur-sm md:backdrop-blur-none flex flex-col border-l border-white/5 shadow-2xl transition-all duration-75 ease-out"
+        className="relative z-20 h-screen bg-slate-950/60 md:bg-transparent backdrop-blur-sm md:backdrop-blur-none flex flex-col border-l border-white/5 shadow-2xl transition-all duration-75 ease-out"
       >
         {/* Drag Handle (Left side of sidebar) */}
         <div
