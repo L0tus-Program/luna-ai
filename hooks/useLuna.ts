@@ -193,7 +193,37 @@ export const useLuna = () => {
 
   // PTT state
   const isPushingToTalkRef = useRef(false);
-  const setIsPushingToTalk = (val: boolean) => { isPushingToTalkRef.current = val; };
+  // PTT Buffer - accumulates audio when holding button
+  const pcmBufferRef = useRef<Float32Array[]>([]);
+
+  const sessionPromiseRef = useRef<Promise<any> | null>(null);
+  const sessionRef = useRef<any | null>(null);
+  const aiRef = useRef<GoogleGenAI | null>(null);
+
+  // --- SET PTT Logic (Buffered) ---
+  const setIsPushingToTalk = (val: boolean) => {
+    isPushingToTalkRef.current = val;
+    
+    if (val) {
+        // Started holding: Clear buffer
+        pcmBufferRef.current = [];
+    } else {
+        // Released: Flush buffer to API
+        // This ensures full sentences are sent at once, preventing "cut off" interruptions
+        if (pcmBufferRef.current.length > 0 && sessionRef.current) {
+            try {
+                // Send all accumulated chunks in sequence
+                for (const chunk of pcmBufferRef.current) {
+                    sessionRef.current.sendRealtimeInput({ media: createPcmBlob(chunk) });
+                }
+            } catch (e) {
+                console.error("Error flushing PTT buffer", e);
+            }
+        }
+        // Clear after flushing
+        pcmBufferRef.current = [];
+    }
+  };
 
   // Audio Refs
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -224,9 +254,6 @@ export const useLuna = () => {
     isNoteTakingRef.current = isNoteTaking;
   }, [isNoteTaking]);
 
-  const sessionPromiseRef = useRef<Promise<any> | null>(null);
-  const sessionRef = useRef<any | null>(null);
-  const aiRef = useRef<GoogleGenAI | null>(null);
 
   const getEffectiveInstruction = () => {
     const langInstruction = language === 'pt' 
@@ -825,19 +852,26 @@ export const useLuna = () => {
         for (let i = 0; i < inputData.length; i++) if (Math.abs(inputData[i]) > maxVal) maxVal = Math.abs(inputData[i]);
         const currentVol = maxVal * 100; 
         const { inputMode, noiseThreshold } = audioConfigRef.current;
-        const isPTT = inputMode === 'push-to-talk';
-        const shouldSend = isPTT ? isPushingToTalkRef.current : currentVol > noiseThreshold;
+
+        // SCRIBE MODE: Handled separately by MediaRecorder
+        if (isNoteTakingRef.current) return;
+
+        // PUSH-TO-TALK MODE
+        if (inputMode === 'push-to-talk') {
+            if (isPushingToTalkRef.current) {
+                // Buffer audio locally, do NOT send to API yet
+                pcmBufferRef.current.push(new Float32Array(inputData));
+            }
+            // If not pushing, do nothing (send nothing)
+            return;
+        }
         
-        // We do NOT send audio to Live API if Scribe Mode is active (Recorder handles it)
-        const actuallySend = isNoteTakingRef.current ? false : shouldSend;
-        
-        const dataToSend = actuallySend ? inputData : new Float32Array(inputData.length).fill(0);
-        
-        if (sessionRef.current) {
-            try {
-                sessionRef.current.sendRealtimeInput({ media: createPcmBlob(dataToSend) });
-            } catch (err) {
-                // Silently fail
+        // VOICE ACTIVITY MODE
+        if (currentVol > noiseThreshold) {
+            if (sessionRef.current) {
+                try {
+                    sessionRef.current.sendRealtimeInput({ media: createPcmBlob(inputData) });
+                } catch (err) { }
             }
         }
       };
@@ -850,6 +884,7 @@ export const useLuna = () => {
   const disconnectLive = () => {
     stopAudio();
     setIsNoteTaking(false);
+    pcmBufferRef.current = []; // Clear buffer
     if (processorRef.current) { processorRef.current.disconnect(); processorRef.current = null; }
     if (inputSourceRef.current) { inputSourceRef.current.disconnect(); inputSourceRef.current = null; }
     if (desktopSourceRef.current) { desktopSourceRef.current.disconnect(); desktopSourceRef.current = null; }
