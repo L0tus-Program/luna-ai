@@ -42,6 +42,7 @@ const VOICE_NAME = 'Kore';
 const LIVE_MODEL = 'gemini-2.5-flash-native-audio-preview-09-2025';
 const CHAT_MODEL = 'gemini-2.5-flash';
 const TTS_MODEL = 'gemini-2.5-flash-preview-tts';
+const IMAGE_MODEL = 'gemini-2.5-flash-image';
 
 // --- MULTI-AGENT TOOL DEFINITIONS ---
 const lunaTools: Tool[] = [{
@@ -93,6 +94,17 @@ const lunaTools: Tool[] = [{
           query: { type: Type.STRING, description: "The search query to send to Google." }
         },
         required: ["query"]
+      }
+    },
+    {
+      name: "generateImage",
+      description: "Generate an image based on a text description. Use this when the user asks you to draw, paint, or create a picture.",
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          prompt: { type: Type.STRING, description: "The visual description of the image to generate." }
+        },
+        required: ["prompt"]
       }
     }
   ]
@@ -261,8 +273,8 @@ export const useLuna = () => {
         : "\n\nIMPORTANT: ALWAYS answer in English.";
     
     const toolReminder = language === 'pt'
-        ? "\n\nLEMBRETE: Se o usuário pediu uma ação (Tarefa/Busca), USE A FERRAMENTA. Não responda apenas com texto."
-        : "\n\nREMINDER: If user requested an action (Task/Search), USE THE TOOL. Do not just reply with text.";
+        ? "\n\nLEMBRETE: Se o usuário pediu uma ação (Tarefa/Busca/Desenho), USE A FERRAMENTA. Não responda apenas com texto."
+        : "\n\nREMINDER: If user requested an action (Task/Search/Draw), USE THE TOOL. Do not just reply with text.";
 
     return systemInstruction + langInstruction + toolReminder;
   };
@@ -503,6 +515,43 @@ export const useLuna = () => {
       return { text, metadata };
   };
 
+  // --- SPECIALIST AGENT: ARTIST ---
+  const runImageGenerationAgent = async (prompt: string, apiKey: string) => {
+      console.log(`[Artist Agent] Generating image for: "${prompt}"`);
+      const ai = new GoogleGenAI({ apiKey });
+      try {
+        const response = await ai.models.generateContent({
+            model: IMAGE_MODEL,
+            contents: {
+              parts: [{ text: prompt }]
+            },
+            config: {
+                imageConfig: {
+                    aspectRatio: "1:1"
+                }
+            }
+        });
+        
+        let b64 = null;
+        if (response.candidates?.[0]?.content?.parts) {
+            for (const part of response.candidates[0].content.parts) {
+                if (part.inlineData && part.inlineData.data) {
+                    b64 = part.inlineData.data;
+                    break;
+                }
+            }
+        }
+        
+        if (b64) {
+            return { success: true, image: `data:image/png;base64,${b64}` };
+        }
+        return { success: false, error: "No image returned." };
+      } catch (e: any) {
+          console.error("Image Gen Error", e);
+          return { success: false, error: e.message || "Failed to generate image." };
+      }
+  };
+
   // --- TOOL EXECUTION ---
   const executeTool = async (name: string, args: any): Promise<any> => {
     console.log(`Executing tool: ${name}`, args);
@@ -515,6 +564,25 @@ export const useLuna = () => {
         const searchResult = await runSearchAgent(args.query, apiKey);
         pendingGroundingMetadata.current = searchResult.metadata as GroundingMetadata;
         return { result: searchResult.text };
+      
+      case 'generateImage':
+        if (!apiKey) return { result: "Error: No API Key." };
+        const genResult = await runImageGenerationAgent(args.prompt, apiKey);
+        
+        if (genResult.success && genResult.image) {
+            // Inject image message
+            const imageMsg: Message = {
+                id: Date.now().toString(),
+                role: 'assistant',
+                text: `🎨 ${args.prompt}`, // Caption
+                image: genResult.image,
+                timestamp: Date.now()
+            };
+            setMessages(prev => [...prev, imageMsg]);
+            return { result: "Image generated and displayed to user successfully." };
+        } else {
+            return { result: `Failed to generate image: ${genResult.error}` };
+        }
 
       case 'addTask':
         const newTask: Task = {
@@ -917,7 +985,7 @@ export const useLuna = () => {
       const generateResponse = async (history: any[], currentParts: any[]) => {
         const contents = [...history, { role: 'user', parts: currentParts }];
         
-        const isTaskRequest = /add|adicionar|list|lista|delete|remover|search|buscar/i.test(text);
+        const isTaskRequest = /add|adicionar|list|lista|delete|remover|search|buscar|draw|desenhe|paint|pintar/i.test(text);
         if (isTaskRequest) {
            currentParts.push({ text: "\n[SYSTEM: You MUST use a tool for this request. Do not simulate it.]" });
         }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Mic, MessageSquare, Timer, CheckSquare, Globe, Image as ImageIcon, Sparkles, HelpCircle, VolumeX, Monitor, FileText } from 'lucide-react';
+import { X, Mic, MessageSquare, Timer, CheckSquare, Globe, Image as ImageIcon, Sparkles, HelpCircle, VolumeX, Monitor, FileText, Palette } from 'lucide-react';
 import { Language } from '../types';
 import { clsx } from 'clsx';
 
@@ -40,6 +40,11 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, language 
         icon: <Globe className="text-blue-400" />,
         title: "Busca na Web (Smart Agent)",
         desc: "Não há comandos especiais. Se você perguntar algo que a Luna não sabe, ela usará automaticamente o agente de pesquisa para encontrar a resposta no Google para você."
+      },
+      {
+        icon: <Palette className="text-orange-400" />,
+        title: "Artista (Geração de Imagem)",
+        desc: "Peça para a Luna desenhar algo! Ex: 'Desenhe um gato no espaço'. Ela usará o modelo Imagen para criar a arte para você e mostrar no chat."
       },
       {
         icon: <ImageIcon className="text-emerald-400" />,
@@ -102,6 +107,11 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose, language 
         icon: <Globe className="text-blue-400" />,
         title: "Web Search (Smart Agent)",
         desc: "No special commands needed. If you ask something Luna doesn't know, she will automatically use the research agent to find the answer on Google."
+      },
+      {
+        icon: <Palette className="text-orange-400" />,
+        title: "Artist (Image Gen)",
+        desc: "Ask Luna to draw something! Ex: 'Draw a cat in space'. She uses the Imagen model to create art for you and show it in the chat."
       },
       {
         icon: <ImageIcon className="text-emerald-400" />,
